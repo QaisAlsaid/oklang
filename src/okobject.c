@@ -56,7 +56,7 @@ static void object_function_init(object_function* p_object_function,
   object_init(&p_object_function->object, OBJ_FUNCTION);
   p_object_function->name = p_name;
   p_object_function->arity = p_arity;
-  p_object_function->registers = 0; // compiler sets this when the function is complete
+  p_object_function->registers = 0;
   upvalue_descriptor_array_init(&p_object_function->upvalues, p_specs->alloc);
   chunk_init(&p_object_function->chunk, p_specs->alloc);
 }

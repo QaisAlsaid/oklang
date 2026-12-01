@@ -37,14 +37,6 @@ static ok_value native_fail(ok* p_ok, uint8_t argc, const ok_value* argv) {
   return ok_value_null();
 }
 
-// regression (2026-10-25, dorg3 "invalid call: value is not callable" + SIGSEGV):
-// a native that calls back into the vm while the script's call stack is live.
-// prefix this crashed two ways: vm_call double-based the callee slot (read
-// data[base + base] instead of data[base] -> "value is not callable" whenever
-// ok_call ran with top > 0), and when the inner call errored, call_native
-// returned success and the interpreter resumed on a cleared call stack
-// (frame reload from data[count - 1] with count == 0 -> segfault right after
-// the error report).
 static ok_value native_apply(ok* p_ok, uint8_t argc, const ok_value* argv) {
   assert(argc == 2);
   assert(ok_value_is_object(argv[0]));
@@ -54,8 +46,6 @@ static ok_value native_apply(ok* p_ok, uint8_t argc, const ok_value* argv) {
   ok_value result = ok_value_null();
 
   if (!ok_call(p_ok, argv[0], 1, &arg, &result)) {
-    // inner runtime error: propagate by returning. the vm's error_pending
-    // flag makes call_native fail the OP_CALL so the error reaches the host.
     return ok_value_null();
   }
 
@@ -195,27 +185,25 @@ int main() {
     }
 
     let a = host_add(22, 22);
-    if a != 44? print "bad: add";
+    if a != 44 { print "bad: add"; }
 
-    if host_number != 44? print "bad: number";
+    if host_number != 44 { print "bad: number"; }
 
     host_mutable = 99;
-    if host_mutable != 99? print "bad: mutable";
+    if host_mutable != 99 { print "bad: mutable"; }
 
     let echoed = host_echo("hello");
-    if echoed != "hello"? print "bad: echo";
+    if echoed != "hello" { print "bad: echo"; }
 
     let object_value = host_get_object(host_object);
-    if object_value != 44? print "bad: object";
+    if object_value != 44 { print "bad: object"; }
 
-    // native -> vm callback while main's frame is on the call stack (the
-    // array_foreach pattern from dorg3). exercises ok_call with top > 0.
     glob fu double_it(x) {
       return x * 2;
     }
 
     let applied = host_apply(double_it, 21);
-    if applied != 42? print "bad: apply";
+    if applied != 42 { print "bad: apply"; }
   )";
 
   ok_source source = {
@@ -313,9 +301,6 @@ int main() {
 
   assert(result == OK_RUNTIME_ERROR);
 
-  // error propagation THROUGH a native callback: the closure errors inside
-  // the native's ok_call; call_native must fail the OP_CALL (not resume on a
-  // cleared call stack) so ok_run reports OK_RUNTIME_ERROR instead of dying.
   const char* callback_error_code = R"(
     glob fu boom(x) {
       return x + "not a number";
@@ -334,7 +319,6 @@ int main() {
 
   assert(result == OK_RUNTIME_ERROR);
 
-  // and the VM must still be usable afterwards for a clean C-side call:
   assert(ok_global_get(vm, ok_create_string_view("host_add", OK_STRING_VIEW_CALCULATE_LENGTH, true), &debug_global));
 
   assert(ok_value_is_object(debug_global));

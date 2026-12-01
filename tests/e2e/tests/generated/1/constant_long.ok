@@ -1,6 +1,6 @@
 // expect: 255
 // expect: 256
-if false? {
+if false {
 0;
 1;
 2;

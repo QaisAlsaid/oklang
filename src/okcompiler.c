@@ -56,7 +56,7 @@ static bool register_allocator_allocate_local(register_allocator* p_regalloc, _r
   }
   p_regalloc->registers.count = p_regalloc->local_top;
   p_out->index = p_regalloc->local_top;
-  p_out->flags |= REGISTER_FLAG_LOCAL; // preserve incoming flags (mutability)
+  p_out->flags |= REGISTER_FLAG_LOCAL;
   p_out->errors = REGISTER_OK;
 
   if (!registers_append(&p_regalloc->registers, *p_out)) {
@@ -91,8 +91,6 @@ static void register_allocator_rollback_local(register_allocator* p_regalloc) {
 }
 
 static void register_allocator_rollback_temp(register_allocator* p_regalloc) {
-  // keep metadata array in sync with the register index, otherwise
-  // the next temp append would write metadata at the wrong slot (index drift).
   p_regalloc->registers.count = --p_regalloc->temp_top;
 }
 
@@ -135,8 +133,6 @@ static void loop_context_deinit(loop_context* p_context, allocators* p_alloc) {
 }
 
 static inline void pop_loop_context(compile_context* p_ctx, allocators* p_alloc) {
-  // loop_stack_pop only decrements count. the popped loop_context owns the
-  // continues/breaks arrays and must deinit it or they leak.
   loop_context_deinit(&p_ctx->loop_stack.data[p_ctx->loop_stack.count - 1], p_alloc);
   ASSERT(loop_stack_pop(&p_ctx->loop_stack));
 }
@@ -253,8 +249,6 @@ static bool end_scope(compiler* p_compiler, ast_node* p_author) {
     status = false;
   }
   register_allocator_reset_locals(&ctx->register_allocator, scp->registers_checkpoint);
-  // scopes_pop only decrements count. the popped scope owns its registers_table
-  // (with hashed_string keys) and registers array and must deinit it or they leak.
   scope_deinit(scp, p_compiler->alloc);
   ASSERT(scopes_pop(&ctx->scopes));
   return status;
@@ -289,15 +283,11 @@ begin_context(compiler* p_compiler, ok_string_view p_name, function_type p_type,
 }
 
 static inline void end_context(compiler* p_compiler) {
-  // compile_contexts_pop only decrements count. the popped context owns its
-  // scopes/loop_stack/upvalues/register metadata and must deinit it or they leak.
   compile_context_deinit(&p_compiler->contexts.data[p_compiler->contexts.count - 1], p_compiler->alloc);
   ASSERT(compile_contexts_pop(&p_compiler->contexts));
 }
 
 static _register add_local(compiler* p_compiler, const variable_declaration p_declration, ast_node* p_author) {
-  // full flag set must be computed before any allocation: the metadata array copies the
-  // register at append time inside allocate_local, later changes to the local copy will drift.
   register_flags flags =
       REGISTER_FLAG_LOCAL | REGISTER_FLAG_UNINITIALIZED |
       ((p_declration.flags & VARIABLE_DECLARATION_FLAGS_MUTABLE) != 0 ? REGISTER_FLAG_MUTABLE : REGISTER_FLAG_NONE);
@@ -543,9 +533,6 @@ static bool compile_statement(compiler* p_compiler, ast_statement* p_statement) 
   ASSERT_MSG(p_statement->node.node_type >= AST_RANGE_STATEMENT_BEGIN &&
                  p_statement->node.node_type <= AST_RANGE_STATEMENT_END,
              "invalid statement.");
-  // statements own the temps they allocate: reset the temps after each one.
-  // reset to local_top: the statement may have added locals,
-  // and a stale checkpoint would truncate metadata below the locals.
   register_allocator* regalloc = &current_context(p_compiler)->register_allocator;
   bool result;
   switch (p_statement->node.node_type) {
@@ -698,7 +685,6 @@ static bool write_local(compiler* p_compiler, _register p_local, expression_resu
   return materialize_value(p_compiler, p_local, p_value.value, p_author);
 }
 
-// guarantee the value lives in p_dest (move between registers, load constants/globals/upvalues)
 static bool materialize_into(compiler* p_compiler, location* p_location, _register p_dest, ast_node* p_author) {
   if (p_location->kind == LOCATION_KIND_REGISTER && p_location->index == p_dest.index) {
     return true;
@@ -882,8 +868,6 @@ static _register* resolve_local(compile_context* p_context, hashed_string* p_ide
   uint32_t depth = p_context->scopes.count;
   while (sindex == NULL && depth != 0) {
     scope* scp = &p_context->scopes.data[--depth];
-
-    // the table value IS the register slot (scope_registers_set stores reg.index directly),
     sindex = scope_registers_get(&scp->registers_table, *p_identifier);
     // TODO: report that we skipped if we couldn't resolve other local with same name.
     if (sindex != NULL &&
@@ -1013,9 +997,6 @@ store_local(compiler* p_compiler, location p_local_location, expression_result p
 
 static upvalue add_upvalue(compiler* p_compiler, compile_context* p_ctx, upvalue p_upvalue, ast_node* p_author) {
   allocators* alloc = p_compiler->alloc;
-  // the array stores semantic indices (captured local's slot, or parent's upvalue position),
-  // but the returned index must be the position in this context's upvalues array, because
-  // callers use it to index the array (store_upvalue / load paths).
   for (uint32_t i = 0; i < p_ctx->upvalues.count; ++i) {
     upvalue up = p_ctx->upvalues.data[i];
     if (up.index == p_upvalue.index && up.flags == p_upvalue.flags) {
@@ -1087,9 +1068,6 @@ static bool store_upvalue(compiler* p_compiler, location p_upvalue, expression_r
                    ok_create_string_view("did you forget to declare it 'mut'?", OK_STRING_VIEW_CALCULATE_LENGTH, true));
     return false;
   }
-  // the operand must be the position in this function's upvalue array (the location index),
-  // it should not be the stored entry's semantic index (the captured local's slot),
-  // thus we construct and upvalue.
   return write_upvalue(
       p_compiler, (upvalue){.index = p_upvalue.index, .flags = up.flags, .errors = UPVALUE_OK}, p_value, p_author);
 }
@@ -1265,7 +1243,6 @@ static bool emit_incomplete_jump(compiler* p_compiler, opcode p_op, uint32_t* p_
 static bool emit_loop(compiler* p_compiler, const uint32_t p_loop_start, ast_node* p_author) {
   allocators* alloc = p_compiler->alloc;
   chunk* chunk = current_chunk(p_compiler);
-  // OP_LOOP reads its offset from the ip after instruction, which is (this word index + 1)
   const uint32_t loop_length = (chunk->code.count + 1) - p_loop_start;
   if (loop_length > JUMP_MAX) {
     string note = asprint(p_compiler->alloc, "limit is: %d words.", JUMP_MAX);
@@ -1301,7 +1278,6 @@ static bool emit_incomplete_jump_if_set(
 
 static bool
 patch_jump(compiler* p_compiler, bool p_is_loop, uint32_t p_jump_instruction, uint32_t p_jump_end, ast_node* p_author) {
-  // offsets are relative to the word after the 1 word jump instruction
   const uint32_t jmp = p_is_loop ? (p_jump_instruction + 1) - p_jump_end : p_jump_end - (p_jump_instruction + 1);
   if (jmp > JUMP_MAX) {
     string note = asprint(p_compiler->alloc, "limit is: %d words.", JUMP_MAX);
@@ -1321,7 +1297,6 @@ patch_jump(compiler* p_compiler, bool p_is_loop, uint32_t p_jump_instruction, ui
 
 static bool patch_jump_if(
     compiler* p_compiler, bool p_is_loop, uint32_t p_jump_instruction, uint32_t p_jump_end, ast_node* p_author) {
-  // offsets are relative to the word after the 2 word jump instruction
   const uint32_t jmp = p_is_loop ? (p_jump_instruction + 2) - p_jump_end : p_jump_end - (p_jump_instruction + 2);
   if (jmp > JUMP_MAX) {
     string note = asprint(p_compiler->alloc, "limit is: %d words.", JUMP_MAX);
@@ -1332,7 +1307,6 @@ static bool patch_jump_if(
     string_deinit(&note, p_compiler->alloc);
     return false;
   }
-  // portable rejoin of the two words (endian/alignment safe)
   word* words = current_chunk(p_compiler)->code.data + p_jump_instruction;
   word2 joined = ((word2)words[0]) | ((word2)words[1] << 32u);
   const opcode op = op_of(words[0]);
@@ -1352,7 +1326,6 @@ static bool patch_jump_if_set(compiler* p_compiler,
                               uint32_t p_jump_end,
                               _register p_target,
                               ast_node* p_author) {
-  // offsets are relative to the word after the 2 word jump instruction
   const uint32_t jmp = p_is_loop ? (p_jump_instruction + 2) - p_jump_end : p_jump_end - (p_jump_instruction + 2);
   if (jmp > JUMP_MAX) {
     string note = asprint(p_compiler->alloc, "limit is: %d words.", JUMP_MAX);
@@ -1363,7 +1336,6 @@ static bool patch_jump_if_set(compiler* p_compiler,
     string_deinit(&note, p_compiler->alloc);
     return false;
   }
-  // portable rejoin of the two words (endian/alignment safe)
   word* words = current_chunk(p_compiler)->code.data + p_jump_instruction;
   word2 joined = ((word2)words[0]) | ((word2)words[1] << 32u);
   const opcode op = op_of(words[0]);
@@ -1437,7 +1409,6 @@ static bool patch_loop_context(compiler* p_compiler, loop_context* p_ctx, ast_no
   return cleanup_scope(p_compiler, scp, p_author);
 }
 
-// TODO: fix cleanup path in both for/while
 bool compile_while_statement(compiler* p_compiler, ast_while_statement* p_while) {
   allocators* alloc = p_compiler->alloc;
   compile_context* ctx = current_context(p_compiler);
@@ -1740,8 +1711,7 @@ static bool compile_prefix_unary_expression(compiler* p_compiler,
     op_long = OP_NOT_LONG;
     break;
   default:
-    CRASH_MSG(false, "unimplemented prefix operator."); // TODO: in future this shape need to change since ++/-- operate
-                                                        // differently and need lvalue
+    CRASH_MSG(false, "unimplemented prefix operator.");
   }
   if (p_dest.index > aprime_MAX || rhs.value.index > bprime_MAX) {
     if (!emit_word2(p_compiler,
@@ -1778,7 +1748,6 @@ static bool compile_logical_operator(compiler* p_compiler,
   if (!materialize_into_if_not_register(p_compiler, &lhs.value, p_dest, (ast_node*)p_logical)) {
     return false;
   }
-  // the condition register is wherever the lhs actually lives (constants were moved to p_dest)
   _register condition = {.index = lhs.value.index, .flags = REGISTER_FLAG_NONE, .errors = REGISTER_OK};
 
   uint32_t jmp;
@@ -2097,8 +2066,7 @@ bool compile_call_expression(compiler* p_compiler,
   if (!compile_expression(p_compiler, p_call->callable, p_dest, 1, &callable)) {
     return false;
   }
-  // the call window is [p_dest, p_dest + argc]: the callable must be moved into p_dest
-  // even when it already lives in another register (e.g. a local or the function's own name)
+  // the callable must be moved into p_dest even when it already lives in another register
   if (!materialize_into(p_compiler, &callable.value, p_dest, (ast_node*)p_call)) {
     return false;
   }
@@ -2286,7 +2254,7 @@ static bool compile_function_impl(compiler* p_compiler,
 
   compile_context* function_ctx = current_context(p_compiler);
   object_function* proto = function_ctx->function.function;
-  proto->registers = function_ctx->register_allocator.registers_count; // frame size for the VM
+  proto->registers = function_ctx->register_allocator.registers_count; // frame size for vm
   gc_guard_up(alloc->gc, OBJECT_AS_VALUE(proto));
 
   if (function_ctx->upvalues.count > 0 &&
@@ -2311,20 +2279,15 @@ static bool compile_function_impl(compiler* p_compiler,
   disassembler_deinit(&disassembler);
 #endif // defined (OK_DEBUG_DUMP_CODE)
 
-  // the descriptors were copied into proto->upvalues above, the compile-side
-  // context is pure compile-time state: release it before popping (leak fix).
   compile_context_deinit(function_ctx, p_compiler->alloc);
   ASSERT(compile_contexts_pop(&p_compiler->contexts));
-
   constant kproto = add_constant(p_compiler, OBJECT_AS_VALUE(proto), p_author);
   gc_guard_down(alloc->gc);
-
   if (!IS_CONSTANT_VALID(kproto)) {
     return false;
   }
 
   bool is_long = p_dest.index > aprime_MAX || kproto.index > bprime_MAX;
-
   if (is_long) {
     if (!emit_word2(p_compiler, encode_OPPABCQ(OP_CLOSURE_LONG, false, p_dest.index, kproto.index, 0, 0), p_author)) {
       return false;

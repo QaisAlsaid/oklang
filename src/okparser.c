@@ -104,7 +104,6 @@ static const parse_rule parse_rules[] = {
     [TOKEN_SHIFT_RIGHT_EQUAL] = {NULL, parse_binary_infix, PREC_ASSIGNMENT},
     [TOKEN_COMMA] = {NULL, NULL, PREC_NONE},
     [TOKEN_COLON] = {NULL, NULL, PREC_NONE},
-    //[TOKEN_QUESTION] = { NULL, parse_conditional, PREC_NONE },
     [TOKEN_BANG] = {parse_unary_prefix, NULL, PREC_PREFIX},
     [TOKEN_BANG_EQUAL] = {NULL, parse_binary_infix, PREC_EQUALITY},
     [TOKEN_EQUAL] = {NULL, parse_binary_infix, PREC_EQUALITY},
@@ -327,7 +326,8 @@ ast_expression* parse_unary_prefix(parser* p_parser, token p_trigger) {
     return NULL;
   }
   ast_specs s = {alloc};
-  ast_prefix_unary_expression_init(prefix, p_trigger, operator_type_from_token_type(p_trigger.type, true), opperand, &s);
+  ast_prefix_unary_expression_init(
+      prefix, p_trigger, operator_type_from_token_type(p_trigger.type, true), opperand, &s);
   return (ast_expression*)prefix;
 }
 
@@ -515,7 +515,8 @@ ast_expression* parse_binary_infix(
     return NULL;
   }
   ast_specs s = {alloc};
-  ast_infix_binary_expression_init(infix, p_trigger, operator_type_from_token_type(p_trigger.type, false), p_left, right, &s);
+  ast_infix_binary_expression_init(
+      infix, p_trigger, operator_type_from_token_type(p_trigger.type, false), p_left, right, &s);
   return (ast_expression*)infix;
 }
 
@@ -1084,13 +1085,12 @@ ast_if_statement* parse_if_statement(parser* p_parser) {
              ok_create_string_view("expected an expression as if condition.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
     return NULL;
   }
-  if (p_parser->current.type != TOKEN_QUESTION) {
+  if (p_parser->current.type != TOKEN_LEFT_BRACE) {
     error_at(p_parser,
              p_parser->current,
-             ok_create_string_view("expected '?' after if condition.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
+             ok_create_string_view("expected '{' after if condition.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
     goto fail_cond;
   }
-  advance(p_parser);
   advance(p_parser);
   ast_statement* cons = parse_statement(p_parser);
   if (cons == NULL) {
@@ -1102,9 +1102,6 @@ ast_if_statement* parse_if_statement(parser* p_parser) {
   ast_statement* alt = NULL;
   if (p_parser->current.type == TOKEN_ELSE) {
     advance(p_parser);
-    if (p_parser->current.type == TOKEN_QUESTION) {
-      advance(p_parser);
-    }
     advance(p_parser);
     alt = parse_statement(p_parser);
     if (alt == NULL) {
@@ -1144,13 +1141,12 @@ ast_while_statement* parse_while_statement(parser* p_parser) {
         ok_create_string_view("expected an expression as while condition.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
     return NULL;
   }
-  if (p_parser->current.type != TOKEN_QUESTION) {
+  if (p_parser->current.type != TOKEN_LEFT_BRACE) {
     error_at(p_parser,
              p_parser->current,
-             ok_create_string_view("expected '?' after while condition.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
+             ok_create_string_view("expected '{' after while condition.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
     goto fail_cond;
   }
-  advance(p_parser);
   advance(p_parser);
   ast_statement* body = parse_statement(p_parser);
   if (body == NULL) {
@@ -1218,7 +1214,7 @@ ast_for_statement* parse_for_statement(parser* p_parser) {
   }
   advance(p_parser);
 
-  if (p_parser->previous.type != TOKEN_QUESTION) {
+  if (p_parser->previous.type != TOKEN_LEFT_BRACE) {
     up = parse_expression(p_parser, PREC_NONE);
     if (up == NULL) {
       error_at(
@@ -1230,14 +1226,12 @@ ast_for_statement* parse_for_statement(parser* p_parser) {
     advance(p_parser);
   }
 
-  if (p_parser->previous.type != TOKEN_QUESTION) {
+  if (p_parser->previous.type != TOKEN_LEFT_BRACE) {
     error_at(p_parser,
              p_parser->previous,
-             ok_create_string_view("excpected '?' after for clauses", OK_STRING_VIEW_CALCULATE_LENGTH, true));
+             ok_create_string_view("excpected '{' after for clauses", OK_STRING_VIEW_CALCULATE_LENGTH, true));
     goto free_up;
   }
-  advance(p_parser);
-
   ast_statement* body = parse_statement(p_parser);
   if (body == NULL) {
     error_at(p_parser,

@@ -34,20 +34,12 @@ static interpret_result create_closure(
 void interpret_result_deinit(interpret_result* p_interpret_result) {
 }
 
-// the flag must stay visible to enclosing call_native frames while a native
-// is still unwinding (native_call_depth > 0). only the outermost C entry
-// point (depth == 0) consumes it so a subsequent ok_call starts clean.
 static inline void vm_consume_pending_error(execution_state* p_exe) {
   if (p_exe->native_call_depth == 0) {
     p_exe->error_pending = false;
   }
 }
 
-// a runtime error fired somewhere under the current C entry point. callers
-// that resume interpretation after the error point (call_native returning to
-// an OP_CALL handler) must check this and fail instead: runtime_error already
-// reset the call stack + watermark, and continuing would run bytecode against
-// a wild frame pointer.
 static interpret_result vm_error(execution_state* p_exe) {
   vm_consume_pending_error(p_exe);
   interpret_result result = {.status = RUNTIME_ERROR, .top_level_return = NULL_AS_VALUE()};
@@ -60,7 +52,6 @@ void vm_init(vm* p_vm, vm_specs p_specs) {
   p_vm->globals_store = p_specs.globals_store;
   p_vm->source = NULL;
   p_vm->ok = p_specs.ok;
-  // TODO: temp
   p_vm->current_execution_state = p_vm->alloc->allocate(p_vm->alloc, sizeof(execution_state));
   p_vm->current_execution_state->open_upvalues = NULL;
   p_vm->current_execution_state->native_has_error = false;
@@ -76,7 +67,6 @@ void vm_deinit(vm* p_vm) {
   p_vm->globals_store = NULL;
   p_vm->objects_store = NULL;
   p_vm->ok = NULL;
-  // TODO: temp
   call_stack_deinit(&p_vm->current_execution_state->call_stack, p_vm->alloc);
   register_file_deinit(&p_vm->current_execution_state->registers);
   p_vm->current_execution_state->open_upvalues = NULL;
@@ -112,9 +102,6 @@ interpret_result vm_interpret(vm* p_vm, interpret_specs p_specs) {
   }
   reg->array.data[reg->top] = OBJECT_AS_VALUE(closure); // call register
 
-  // mark_vm roots registers in [0, top): the slot we just wrote is at top, so
-  // until call() raises top to frame_top the closure would be unrooted and any
-  // allocation inside call() (e.g. register file growth) could sweep it.
   reg->top += 1;
   gc_guard_down(p_vm->alloc->gc);
   if (!call_value(p_vm, p_vm->current_execution_state, reg, 0, 0, 0, 0)) {
@@ -133,13 +120,6 @@ interpret_result vm_call(vm* p_vm, value p_callee, uint32_t p_argc) {
   const uint32_t call_depth = exe->call_stack.count;
   const uint32_t base = reg->top - p_argc - 1;
 
-  // p_callee is already at an index relative p_base (compare OP_CALL: frame base +
-  // register index). passing base here double based the callee slot: with a
-  // non-empty call stack (i.e. a native calling back into the vm) (e.g. dorg3's
-  // array_foreach -> ok_call(closure) mid-frame) while base > 0 and call_value read
-  // data[base + base], which is a garbage register, instead of the closure staged at
-  // data[base]. every tested ok_call until now ran from C on an empty call stack
-  // (base == 0), where 0 + 0 was accidentally correct. a regression test was written for this very case.
   if (!call_value(p_vm, exe, reg, base, 0, p_argc, 1)) {
     return vm_error(exe);
   }
@@ -150,9 +130,6 @@ interpret_result vm_call(vm* p_vm, value p_callee, uint32_t p_argc) {
   }
   interpret_result result = run_until(p_vm, call_depth);
   if (result.status != RUNTIME_OK) {
-    // only the outermost C entry point may consume a pending error: inner
-    // ok_calls (from inside a native) must leave it visible so the enclosing
-    // call_native can fail the OP_CALL instead of resuming on an erroneous reset state.
     vm_consume_pending_error(exe);
   }
   return result;
@@ -162,7 +139,6 @@ static inline bool is_falsy(value p_value) {
   return (IS_VALUE_STRICTLY_BOOL(p_value) && !VALUE_AS_BOOL(p_value)) || IS_VALUE_STRICTLY_NULL(p_value);
 }
 
-// p_is_constant selects between constant pool (k[index]) and frame register (r[index])
 static inline value resolve_operand(call_frame* p_frame, register_file* p_reg, uint16_t p_index, bool p_is_constant) {
   if (p_is_constant) {
     return p_frame->closure->function->chunk.constants.data[p_index];
@@ -478,9 +454,6 @@ perform_equal(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t p_de
     }
   } else {
   invalid:
-    // mixed type equality intentionally falls back to a raw identity check
-    // (null/bool vs anything): turning this into a type error is a semantic
-    // decision deferred to when we design the error model.
     lhs = BOOL_AS_VALUE(lhs == rhs);
   }
   {
@@ -531,9 +504,6 @@ perform_not_equal(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t 
     }
   } else {
   invalid:
-    // mixed type equality intentionally falls back to a raw identity check
-    // (null/bool vs anything): turning this into a type error is a semantic
-    // decision deferred to when we design the error model.
     lhs = BOOL_AS_VALUE(lhs != rhs);
   }
   {
@@ -767,12 +737,6 @@ perform_less_equal(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t
 static inline void cleanup_frame(execution_state* p_exe, register_file* p_registers, call_frame* p_frame) {
   close_upvalues(p_exe, p_frame->registers_base);
   call_stack_remove(&p_exe->call_stack, p_exe->call_stack.count - 1, p_exe->call_stack.count - 1);
-  // the register watermark must go back to the calller's frame top, never to the
-  // callee's base slot: mark_vm roots registers in [0, top) and the caller's
-  // locals/temps above the call window are still live. collapsing to the base
-  // slot unroots them and the next collection sweeps live closures,
-  // with no caller left (top level popped, or ok_call from C) nothing in the
-  // file is live: so we fold to 0 so the next ok_call can stage from the bottom.
   if (p_exe->call_stack.count > 0) {
     call_frame* caller = &p_exe->call_stack.data[p_exe->call_stack.count - 1];
     p_registers->top = caller->registers_base + caller->closure->function->registers;
@@ -926,12 +890,6 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
       const word2 words = JOIN_WORD(instruction);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
-      // B is a count, it is not an exclusive end index: the chunk contract is
-      // "r[A] ... r[A + B - 1] = null" (okchunk.h) and the compiler emits
-      // (dest, requested_count). the loop used to be `i < B`, which matched
-      // the contract only when A == 0: any null materialized into a register
-      // other than r[0] wrote nothing and left stale bits in place.
-      // a regression test was written for this very case.
       for (uint32_t i = A; i < (uint32_t)A + (uint32_t)B; ++i) {
         REG_AT(i) = NULL_AS_VALUE();
       }
@@ -1007,18 +965,14 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_LOAD_UPVALUE: {
       uint16_t ap = aprime_of(instruction);
       uint16_t bp = bprime_of(instruction);
-      REG_AT(ap) = *object_upvalue_get_value(
-          frame->closure->upvalues.data[bp],
-          reg->array.data); // upvalue locations are absolute in the register file, they are not frame relative
+      REG_AT(ap) = *object_upvalue_get_value(frame->closure->upvalues.data[bp], reg->array.data);
       break;
     }
     case OP_LOAD_UPVALUE_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
-      REG_AT(A) = *object_upvalue_get_value(
-          frame->closure->upvalues.data[B],
-          reg->array.data); // upvalue locations are absolute in the register file, they are not frame relative
+      REG_AT(A) = *object_upvalue_get_value(frame->closure->upvalues.data[B], reg->array.data);
       break;
     }
     case OP_STORE_UPVALUE: {
@@ -1444,7 +1398,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_PRINT: {
       const bool p = p_of(instruction);
       value_debug_print(resolve_operand(frame, reg, Alarge_of(instruction), p));
-      puts("");
+      putchar('\n');
       break;
     }
     }
@@ -1473,9 +1427,6 @@ void runtime_error(vm* p_vm, const char* p_fmt, ...) {
   va_start(ap, p_fmt);
   vfprintf(stderr, p_fmt, ap);
   va_end(ap);
-  // the message must always be newline terminated: with an empty call stack
-  // (ok_call from C) no stack trace follows and the next terminal line would
-  // glue onto the error. %
   fputc('\n', stderr);
 
   if (exe->call_stack.count > 0) {
@@ -1506,9 +1457,6 @@ void runtime_error(vm* p_vm, const char* p_fmt, ...) {
 
   exe->registers.top = 0;
   exe->call_stack.count = 0;
-  // mark the error as pending: interpretation must not resume after this
-  // point without propagating the failure (call_native checks this when a
-  // native returns. vm_call/vm_interpret consume it at the outermost C boundary).
   exe->error_pending = true;
 }
 
@@ -1532,28 +1480,15 @@ static inline bool call(vm* p_vm,
     // grow with headroom so we do not realloc on every nested call
     const uint32_t target = frame_top + (frame_top >> 1u);
     const uint32_t new_capacity = target > UINT16_MAX + 1u ? UINT16_MAX + 1u : target;
-    // the register file is written directly (data[i] = ...), never appended to,
-    // so array.count stays 0 and is not the initialized watermark. everything in
-    // [0, capacity) is: either nulled by register_file_init_warm or by a previous
-    // grow. null-filling from 0 here would wipe the caller's live registers.
     const uint32_t initialized_uptill = p_reg->array.capacity;
     if (!register_array_grow(&p_reg->array, new_capacity)) {
       runtime_error(p_vm, "out of memory: failed to grow register file.");
       return false;
     }
-    // fresh registers must read as null: realloc'd memory is garbage
     for (uint32_t i = initialized_uptill; i < new_capacity; ++i) {
       p_reg->array.data[i] = NULL_AS_VALUE();
     }
   }
-  // the callee's window past the staged args is not written by the call: those
-  // slots keep bits from earlier frames that used the same region. mark_vm
-  // roots [0, top) and top just rose to frame_top, so a collection before the
-  // callee assigns its locals would walk those stale pointers as objects.
-  // use after free when the object was already swept (aggressive GC / ASan;
-  // plain builds read the allocator's free list memory and corrupt the mark).
-  // null everything the callee has not received yet so [0, top) only ever
-  // holds live values or explicitly tagged nulls.
   {
     uint32_t first_unwritten = p_callee + p_argc + 1;
     if (first_unwritten > frame_top) {
@@ -1589,11 +1524,6 @@ static inline bool call_native(vm* p_vm,
     return false;
   }
   p_exe->native_call_depth++;
-  // the native receives a pointer into the register file. if it calls back
-  // into the vm and the callee's frame needs more registers than the current capacity, call() grows the
-  // file with realloc and that pointer would dangle for the rest of the
-  // native's execution. thus the native side iteration 2+ would read freed memory
-  // when refetching its argument. thus we stage a copy instead.
   value args_stash[UINT8_MAX];
   if (p_argc > 0) {
     memcpy(args_stash, p_reg->array.data + p_callee + 1, p_argc * sizeof(value));
@@ -1608,28 +1538,12 @@ static inline bool call_native(vm* p_vm,
     return false;
   }
   if (p_exe->error_pending) {
-    // a runtime error fired inside the native (e.g. its ok_call on a script
-    // closure failed). runtime_error already reset the state and printed the
-    // report. returning true here would make the OP_CALL handler reload
-    // frame from an empty call stack (data[count - 1] with count == 0) and segfault.
-    // so we fail the call so the error propagates up to the C entry point instead.
     return false;
   }
   gc_guard_up(p_vm->alloc->gc, result);
   p_exe->native_has_error = false;
   string_deinit(&p_exe->native_error_message, p_vm->alloc);
-  // natives do not push a call frame: when invoked via ok_call the call stack is
-  // empty (data[count - 1] would be a wild pointer), and when invoked from
-  // bytecode the caller frame's return_base is not where this call's result
-  // belongs. per OP_CALL semantics (r[a]... = r[a](r[a+1]...)) the result goes
-  // to the call window start, which is the callee slot.
   register_file* reg = &p_exe->registers;
-  // restore the caller's watermark, same contract as cleanup_frame: mark_vm
-  // roots [0, top) and leaving top at the callee slot would unroot every
-  // register above the call window for the rest of the caller's execution.
-  // when there is no bytecode caller (ok_call from C on an empty stack) keep
-  // the old behavior: top = window base, so the result slot doubles as the
-  // staging point for the next ok_call.
   if (p_exe->call_stack.count > 0) {
     call_frame* caller = &p_exe->call_stack.data[p_exe->call_stack.count - 1];
     reg->top = caller->registers_base + caller->closure->function->registers;
@@ -1758,7 +1672,6 @@ bool register_file_init_warm(register_file* p_registers, uint32_t p_initial_capa
     if (!register_array_grow(&p_registers->array, p_initial_capacity)) {
       return false;
     }
-    // registers must read as null, realloc'd memory is garbage
     for (uint32_t i = 0; i < p_initial_capacity; ++i) {
       p_registers->array.data[i] = NULL_AS_VALUE();
     }

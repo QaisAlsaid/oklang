@@ -34,10 +34,6 @@ typedef struct {
   object_upvalue* open_upvalues;
   string native_error_message;
   bool native_has_error;
-
-  // set by runtime_error, and checked by call_native (a native returning after an
-  // inner error must fail its OP_CALL) and consumed at the outermost C entry
-  // point (vm_call/vm_interpret with native_call_depth == 0).
   bool error_pending;
   uint32_t native_call_depth;
 } execution_state;

@@ -1,9 +1,9 @@
 let mut i = 0;
 
-while i < 2? {
+while i < 2 {
     let mut j = 0;
 
-    while j < 3? {
+    while j < 3 {
         print(i);
         j = j + 1;
     }

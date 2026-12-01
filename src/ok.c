@@ -123,7 +123,6 @@ ok_value ok_value_string(ok* p_ok, ok_string_view p_string) {
 }
 
 bool ok_value_is_null(ok_value p_value) {
-  // strict checks: raw doubles alias the non-strict tag bits (see okvalue.h)
   return IS_VALUE_STRICTLY_NULL(p_value);
 }
 
