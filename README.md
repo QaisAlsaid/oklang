@@ -10,11 +10,15 @@ It is intended to be used in my other projects.
 let bird = "nice";
 
 fu is_bird_nice() {
-  if bird == "nice"? return true;
-  else return false;
+  if bird == "nice" { 
+    return "bird nice!";
+  }
+  else {
+    return "bird not nice!";
+  }
 }
 
-print(is_bird_nice()); // outputs: true
+print(is_bird_nice()); // outputs: bird nice!
 ```
 
 ## Status
@@ -96,9 +100,10 @@ OKLang can be embedded into C or C++ through a simple C API.
 
 Currently the API is rather limited and only supports basic features:
 
-1. define globals and native functions
-2. create opaque native values
-3. pass opaque native values into the runtime
+1. Define globals and native functions
+2. Create opaque native values
+3. Pass opaque native values into the runtime
+4. Call OKLang functions from C
 
 The API is intentionally minimal for now. It was added in this version to enable early usage, and it will not remain this way.
 
