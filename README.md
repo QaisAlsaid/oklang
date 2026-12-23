@@ -122,18 +122,6 @@ The public API is available through:
 #include <ok/ok.h>
 ```
 
-## CMake options
-
-The main CMake options are:
-
-* `OK_BUILD_CLI` — build the CLI executable. Enabled by default.
-* `OK_BUILD_TESTS` — build the tests. Disabled by default.
-* `OK_BUILD_SHARED` — build `libok` as a shared library instead of a static library.
-* `OK_ENABLE_SANITIZERS` — enable ASan.
-* `OK_PARANOID` — enable additional runtime logging.
-* `OK_PEDANTIC` — enable additional failure checking.
-* `OK_AGGRESSIVE_GC` — trigger garbage collection on every allocation.
-
 ## Editor support
 
 See: [tree-sitter-oklang](https://codeberg.org/qais/tree-sitter-oklang)
