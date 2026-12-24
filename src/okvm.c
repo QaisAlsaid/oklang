@@ -1482,8 +1482,8 @@ static inline bool call(vm* p_vm,
   const uint32_t frame_top = p_callee + p_closure->function->registers;
   if (frame_top > p_reg->array.capacity) {
     // grow with headroom so we do not realloc on every nested call
-    const uint32_t target = frame_top + (frame_top >> 1u);
-    const uint32_t new_capacity = target > UINT16_MAX + 1u ? UINT16_MAX + 1u : target;
+    const uint32_t target = frame_top + (frame_top >> 1);
+    const uint32_t new_capacity = target > (uint32_t)UINT16_MAX + 1 ? (uint32_t)UINT16_MAX + 1u : target;
     const uint32_t initialized_uptill = p_reg->array.capacity;
     if (!register_array_grow(&p_reg->array, new_capacity)) {
       runtime_error(p_vm, "out of memory: failed to grow register file.");
@@ -1622,13 +1622,10 @@ static interpret_result create_closure(
     }
     if (!status) {
       runtime_error(p_vm, "out of memory: failed to allocate closure upvalue.");
-      interpret_result result = {.status = RUNTIME_ERROR, .top_level_return = NULL_AS_VALUE()};
-      return result;
+      return (interpret_result){.status = RUNTIME_ERROR, .top_level_return = NULL_AS_VALUE()};
     }
   }
-  interpret_result good;
-  good.status = RUNTIME_OK;
-  return good;
+  return (interpret_result){.status = RUNTIME_OK};
 }
 static object_upvalue* capture_upvalue(vm* p_vm, execution_state* p_exe, uint32_t p_register) {
   object_upvalue* prev = NULL;
