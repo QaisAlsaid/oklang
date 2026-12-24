@@ -4,8 +4,17 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 static int g_destructor_calls = 0;
+static int g_vector_destructor_calls = 0;
+
+struct immortal_ref {
+  ok_value value;
+  ok_ref ref;
+};
+
+static std::vector<immortal_ref> g_immortalized_refs{};
 
 static ok_value native_add(ok* p_ok, uint8_t argc, const ok_value* argv) {
   (void)p_ok;
@@ -32,14 +41,14 @@ static ok_value native_fail(ok* p_ok, uint8_t argc, const ok_value* argv) {
   (void)argc;
   (void)argv;
 
-  ok_native_error(p_ok, ok_create_string_view("native failure", OK_STRING_VIEW_CALCULATE_LENGTH, true));
+  ok_native_error(p_ok, ok_create_string_view("native failure expected", OK_STRING_VIEW_CALCULATE_LENGTH, true));
 
   return ok_value_null();
 }
 
 static ok_value native_apply(ok* p_ok, uint8_t argc, const ok_value* argv) {
   assert(argc == 2);
-  assert(ok_value_is_object(argv[0]));
+  assert(ok_value_is_native_function(argv[0]) || ok_value_is_function(argv[0]));
   assert(ok_value_is_number(argv[1]));
 
   ok_value arg = argv[1];
@@ -66,7 +75,7 @@ static ok_value native_get_opaque(ok* p_ok, uint8_t argc, const ok_value* argv) 
   (void)p_ok;
 
   assert(argc == 1);
-  assert(ok_value_is_object(argv[0]));
+  assert(ok_value_is_native_value(argv[0]));
 
   void* ptr = ok_value_as_native_value(argv[0]);
   assert(ptr != nullptr);
@@ -75,6 +84,78 @@ static ok_value native_get_opaque(ok* p_ok, uint8_t argc, const ok_value* argv) 
   assert(*value == 44);
 
   return ok_value_number(static_cast<double>(*value));
+}
+
+static void native_vector_destructor(void* ptr) {
+  assert(ptr != nullptr);
+  auto* vector = static_cast<std::vector<ok_value>*>(ptr);
+  delete vector;
+  g_vector_destructor_calls++;
+}
+
+static bool native_vector_tracer(ok* p_ok, void* ptr) {
+  assert(ptr != nullptr);
+  auto* vector = static_cast<std::vector<ok_value>*>(ptr);
+  for (auto val : *vector) {
+    assert(ok_gc_mark_value(p_ok, val));
+  }
+  return true;
+}
+
+static ok_value native_vector_create(ok* p_ok, uint8_t argc, const ok_value* argv) {
+  (void)p_ok;
+
+  assert(argc == 0);
+  auto* vector = new std::vector<ok_value>{};
+  ok_value vector_value = ok_native_value_new(p_ok, vector, native_vector_destructor, native_vector_tracer);
+  assert(ok_value_is_object(vector_value));
+  assert(ok_value_as_native_value(vector_value) == vector);
+  return vector_value;
+}
+
+static ok_value native_vector_push(ok* p_ok, uint8_t argc, const ok_value* argv) {
+  (void)p_ok;
+
+  assert(argc == 2);
+  assert(ok_value_is_native_value(argv[0]));
+
+  void* ptr = ok_value_as_native_value(argv[0]);
+  assert(ptr != nullptr);
+
+  auto* vector = static_cast<std::vector<ok_value>*>(ptr);
+  vector->push_back(argv[1]);
+  return ok_value_null();
+}
+
+static ok_value native_vector_pop(ok* p_ok, uint8_t argc, const ok_value* argv) {
+  (void)p_ok;
+
+  assert(argc == 1);
+  assert(ok_value_is_native_value(argv[0]));
+
+  void* ptr = ok_value_as_native_value(argv[0]);
+  assert(ptr != nullptr);
+
+  auto* vector = static_cast<std::vector<ok_value>*>(ptr);
+  if (vector->empty()) {
+    return ok_value_null();
+  }
+  ok_value v = vector->back();
+  vector->pop_back();
+  return v;
+}
+
+static ok_value native_immortalize(ok* p_ok, uint8_t argc, const ok_value* argv) {
+  (void)p_ok;
+
+  assert(argc == 1);
+  assert(ok_value_is_object(argv[0]));
+
+  ok_ref r = ok_gc_root(p_ok, argv[0]);
+  assert(OK_IS_REF_VALID(r));
+  g_immortalized_refs.push_back({argv[0], r});
+
+  return ok_value_null();
 }
 
 static void* test_allocate(size_t size) {
@@ -150,9 +231,9 @@ int main() {
 
   int* userdata = new int(44);
 
-  ok_value native_value = ok_native_value_new(vm, userdata, native_destructor);
+  ok_value native_value = ok_native_value_new(vm, userdata, native_destructor, NULL);
 
-  assert(ok_value_is_object(native_value));
+  assert(ok_value_is_native_value(native_value));
   assert(ok_value_as_native_value(native_value) == userdata);
 
   assert(ok_global_define(
@@ -179,6 +260,16 @@ int main() {
 
   assert(ok_value_is_null(global_value));
 
+  assert(ok_global_define_native_function(
+      vm, ok_create_string_view("host_vector_create", OK_STRING_VIEW_CALCULATE_LENGTH, true), 0, native_vector_create));
+  assert(ok_global_define_native_function(
+      vm, ok_create_string_view("host_vector_push", OK_STRING_VIEW_CALCULATE_LENGTH, true), 2, native_vector_push));
+  assert(ok_global_define_native_function(
+      vm, ok_create_string_view("host_vector_pop", OK_STRING_VIEW_CALCULATE_LENGTH, true), 1, native_vector_pop));
+
+  assert(ok_global_define_native_function(
+      vm, ok_create_string_view("host_immortalize", OK_STRING_VIEW_CALCULATE_LENGTH, true), 1, native_immortalize));
+
   const char* code = R"(
     glob fu multiply(a, b) {
       return a * b;
@@ -204,6 +295,23 @@ int main() {
 
     let applied = host_apply(double_it, 21);
     if applied != 42 { print "bad: apply"; }
+    
+    glob let g_vec = host_vector_create();
+    
+    host_vector_push(g_vec, "hello");
+    host_vector_push(g_vec, "bad");
+    let _bad = host_vector_pop(g_vec);
+    if _bad != "bad" {
+      print "bad: vector pop bad";
+    }
+    host_vector_push(g_vec, "world!");
+
+    let l_vec = host_vector_create();
+    host_vector_push(l_vec, "death");
+    host_immortalize("life");
+    host_immortalize(fu () {
+      return "living";
+    });
   )";
 
   ok_source source = {
@@ -220,7 +328,7 @@ int main() {
 
   assert(ok_global_get(vm, ok_create_string_view("multiply", OK_STRING_VIEW_CALCULATE_LENGTH, true), &multiply));
 
-  assert(ok_value_is_object(multiply));
+  assert(ok_value_is_function(multiply));
 
   ok_value multiply_args[] = {
       ok_value_number(6),
@@ -249,6 +357,32 @@ int main() {
 
   assert(ok_value_is_number(add_result));
   assert(ok_value_as_number(add_result) == 44);
+
+  ok_value g_vec = ok_value_null();
+  assert(ok_global_get(vm, ok_create_string_view("g_vec", OK_STRING_VIEW_CALCULATE_LENGTH, true), &g_vec));
+  assert(ok_value_is_native_value(g_vec));
+  auto* vec = static_cast<std::vector<ok_value>*>(ok_value_as_native_value(g_vec));
+  assert(vec != nullptr);
+  assert(vec->size() == 2);
+  assert(ok_value_is_string(vec->at(0)));
+  assert(ok_value_is_string(vec->at(1)));
+  ok_cstring_view hello_str = ok_value_as_string(vec->at(0));
+  ok_cstring_view world_str = ok_value_as_string(vec->at(1));
+  assert(std::strcmp(hello_str.chars, "hello") == 0);
+  assert(std::strcmp(world_str.chars, "world!") == 0);
+
+  assert(g_immortalized_refs.size() == 2);
+  assert(ok_value_is_string(g_immortalized_refs.at(0).value));
+  assert(ok_value_is_function(g_immortalized_refs.at(1).value));
+  ok_cstring_view life = ok_value_as_string(g_immortalized_refs.at(0).value);
+  ok_value life_result;
+  assert(ok_call(vm, g_immortalized_refs.at(1).value, 0, NULL, &life_result));
+  assert(ok_value_is_string(life_result));
+  assert(std::strcmp(ok_value_as_string(life_result).chars, "living") == 0);
+  for (auto ref : g_immortalized_refs) {
+    assert(ok_gc_unroot(vm, ref.ref));
+  }
+  g_immortalized_refs.clear();
 
   ok_value bad_args[] = {
       ok_value_number(1),
@@ -295,18 +429,18 @@ int main() {
 
   assert(ok_global_get(vm, ok_create_string_view("host_add", OK_STRING_VIEW_CALCULATE_LENGTH, true), &debug_global));
 
-  assert(ok_value_is_object(debug_global));
+  assert(ok_value_is_native_function(debug_global));
 
   result = ok_run(vm, error_source);
 
   assert(result == OK_RUNTIME_ERROR);
 
   const char* callback_error_code = R"(
-    glob fu boom(x) {
+    glob fu failure_expected(x) {
       return x + "not a number";
     }
 
-    host_apply(boom, 1);
+    host_apply(failure_expected, 1);
   )";
 
   ok_source callback_error_source = {
@@ -321,7 +455,7 @@ int main() {
 
   assert(ok_global_get(vm, ok_create_string_view("host_add", OK_STRING_VIEW_CALCULATE_LENGTH, true), &debug_global));
 
-  assert(ok_value_is_object(debug_global));
+  assert(ok_value_is_native_function(debug_global));
 
   ok_value recover_args[] = {
       ok_value_number(1),
@@ -334,9 +468,11 @@ int main() {
 
   assert(ok_value_as_number(recover_result) == 3);
 
+  assert(g_vector_destructor_calls == 1);
   ok_free(vm);
 
   assert(g_destructor_calls == 1);
+  assert(g_vector_destructor_calls == 2);
 
   std::puts("embedding API: OK");
   return 0;

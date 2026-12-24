@@ -109,10 +109,13 @@ typedef struct {
   object object;
   void* user_data;
   ok_native_destructor destructor;
+  ok_native_tracer tracer;
 } object_native_value;
 
-object_native_value*
-create_object_native_value(void* p_user_data, ok_native_destructor p_destructor, object_specs* p_specs);
+object_native_value* create_object_native_value(void* p_user_data,
+                                                ok_native_destructor p_destructor,
+                                                ok_native_tracer p_tracer,
+                                                object_specs* p_specs);
 
 typedef struct {
   object object;
@@ -124,6 +127,7 @@ typedef struct {
 object_native_function*
 create_object_native_function(ok_string_view p_name, uint16_t p_arity, ok_native_fn p_cb, object_specs* p_specs);
 
+// TODO: instead of dispatch attach a static const function pointer to a destructor for each type on construction!!
 void object_dispatch_deinit(object* p_object, object_specs* p_specs);
 void objects_list_deinit(object* p_head, object_specs* p_specs);
 

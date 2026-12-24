@@ -142,6 +142,18 @@ bool ok_value_is_string(ok_value p_value) {
   return IS_VALUE_STRING(p_value);
 }
 
+bool ok_value_is_function(ok_value p_value) {
+  return IS_VALUE_CLOSURE(p_value);
+}
+
+bool ok_value_is_native_function(ok_value p_value) {
+  return IS_VALUE_NATIVE_FUNCTION(p_value);
+}
+
+bool ok_value_is_native_value(ok_value p_value) {
+  return IS_VALUE_NATIVE_VALUE(p_value);
+}
+
 bool ok_value_as_bool(ok_value p_value) {
   return VALUE_AS_BOOL(p_value);
 }
@@ -152,6 +164,36 @@ double ok_value_as_number(ok_value p_value) {
 
 ok_cstring_view ok_value_as_string(ok_value p_value) {
   return ok_create_cstring_view_from_string(VALUE_AS_STRING(p_value)->string);
+}
+
+ok_native_fn ok_value_as_native_function(ok_value p_value) {
+  if (!IS_VALUE_STRICTLY_OBJECT(p_value)) {
+    return NULL;
+  }
+
+  object* obj = VALUE_AS_OBJECT(p_value);
+
+  if (object_get_type(obj) != OBJ_NATIVE_FUNCTION) {
+    return NULL;
+  }
+
+  object_native_function* native = (object_native_function*)obj;
+  return native->function;
+}
+
+void* ok_value_as_native_value(ok_value p_value) {
+  if (!IS_VALUE_STRICTLY_OBJECT(p_value)) {
+    return NULL;
+  }
+
+  object* obj = VALUE_AS_OBJECT(p_value);
+
+  if (object_get_type(obj) != OBJ_NATIVE_VALUE) {
+    return NULL;
+  }
+
+  object_native_value* native = (object_native_value*)obj;
+  return native->user_data;
 }
 
 bool ok_call(ok* p_ok, ok_value p_callee, uint8_t p_argc, const ok_value* p_argv, ok_value* p_result) {
@@ -216,26 +258,32 @@ bool ok_native_error(ok* p_ok, ok_string_view p_message) {
   return vm_native_error(&p_ok->vm, p_message);
 }
 
-ok_value ok_native_value_new(ok* p_ok, void* p_user_data, ok_native_destructor p_destructor) {
+ok_value
+ok_native_value_new(ok* p_ok, void* p_user_data, ok_native_destructor p_destructor, ok_native_tracer p_tracer) {
   object_specs s = {.alloc = &p_ok->alloc, .store = &p_ok->objects_store};
-  object_native_value* native = create_object_native_value(p_user_data, p_destructor, &s);
+  object_native_value* native = create_object_native_value(p_user_data, p_destructor, p_tracer, &s);
   if (native == NULL) {
     return NULL_AS_VALUE();
   }
   return OBJECT_AS_VALUE(native);
 }
 
-void* ok_value_as_native_value(ok_value p_value) {
-  if (!IS_VALUE_STRICTLY_OBJECT(p_value)) {
-    return NULL;
-  }
+void ok_gc_pause(ok* p_ok) {
+  gc_pause(&p_ok->gc);
+}
 
-  object* obj = VALUE_AS_OBJECT(p_value);
+void ok_gc_resume(ok* p_ok) {
+  gc_resume(&p_ok->gc);
+}
 
-  if (object_get_type(obj) != OBJ_NATIVE_VALUE) {
-    return NULL;
-  }
+bool ok_gc_mark_value(ok* p_ok, ok_value p_value) {
+  return gc_mark_value(&p_ok->gc, p_value);
+}
 
-  object_native_value* native = (object_native_value*)obj;
-  return native->user_data;
+ok_ref ok_gc_root(ok* p_ok, ok_value p_value) {
+  return gc_root(&p_ok->gc, p_value);
+}
+
+bool ok_gc_unroot(ok* p_ok, ok_ref p_ref) {
+  return gc_unroot(&p_ok->gc, p_ref);
 }
