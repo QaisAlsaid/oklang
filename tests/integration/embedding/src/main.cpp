@@ -9,6 +9,10 @@
 static int g_destructor_calls = 0;
 static int g_vector_destructor_calls = 0;
 
+static uint64_t g_user_value_lower_limit = 0;
+static uint64_t g_user_value_upper_limit = OK_USER_VALUE_MAX;
+static void* g_user_ptr = &g_user_value_lower_limit;
+
 struct immortal_ref {
   ok_value value;
   ok_ref ref;
@@ -158,6 +162,21 @@ static ok_value native_immortalize(ok* p_ok, uint8_t argc, const ok_value* argv)
   return ok_value_null();
 }
 
+static ok_value native_ensure_belongings(ok* p_ok, uint8_t argc, const ok_value* argv) {
+  (void)p_ok;
+
+  assert(argc == 3);
+  assert(ok_value_is_user(argv[0]));
+  assert(ok_value_is_user(argv[1]));
+  assert(ok_value_is_user(argv[2]));
+
+  assert(ok_value_as_user(argv[0]) == g_user_value_lower_limit);
+  assert(ok_value_as_user(argv[1]) == g_user_value_upper_limit);
+  assert(ok_value_as_user_ptr(argv[2]) == g_user_ptr);
+
+  return ok_value_null();
+}
+
 static void* test_allocate(size_t size) {
   return std::malloc(size);
 }
@@ -270,6 +289,25 @@ int main() {
   assert(ok_global_define_native_function(
       vm, ok_create_string_view("host_immortalize", OK_STRING_VIEW_CALCULATE_LENGTH, true), 1, native_immortalize));
 
+  assert(ok_global_define(vm,
+                          ok_create_string_view("host_value_lower", OK_STRING_VIEW_CALCULATE_LENGTH, true),
+                          ok_value_user(g_user_value_lower_limit),
+                          false));
+  assert(ok_global_define(vm,
+                          ok_create_string_view("host_value_upper", OK_STRING_VIEW_CALCULATE_LENGTH, true),
+                          ok_value_user(g_user_value_upper_limit),
+                          false));
+  assert(ok_global_define(vm,
+                          ok_create_string_view("host_ptr", OK_STRING_VIEW_CALCULATE_LENGTH, true),
+                          ok_value_user_ptr(g_user_ptr),
+                          false));
+
+  assert(ok_global_define_native_function(
+      vm,
+      ok_create_string_view("host_ensure_belongings", OK_STRING_VIEW_CALCULATE_LENGTH, true),
+      3,
+      native_ensure_belongings));
+
   const char* code = R"(
     glob fu multiply(a, b) {
       return a * b;
@@ -312,6 +350,8 @@ int main() {
     host_immortalize(fu () {
       return "living";
     });
+
+    host_ensure_belongings(host_value_lower, host_value_upper, host_ptr);
   )";
 
   ok_source source = {

@@ -33,11 +33,14 @@ ok_result ok_run(ok* p_ok, ok_source p_source);
 ok_value ok_value_null(void);
 ok_value ok_value_bool(bool p_value);
 ok_value ok_value_number(double p_value);
+ok_value ok_value_user(uint64_t p_value);
+ok_value ok_value_user_ptr(void* p_value);
 ok_value ok_value_string(ok* p_ok, ok_string_view p_string);
 
 bool ok_value_is_null(ok_value p_value);
 bool ok_value_is_bool(ok_value p_value);
 bool ok_value_is_number(ok_value p_value);
+bool ok_value_is_user(ok_value p_value);
 bool ok_value_is_object(ok_value p_value);
 bool ok_value_is_string(ok_value p_value);
 bool ok_value_is_function(ok_value p_value);
@@ -46,6 +49,8 @@ bool ok_value_is_native_value(ok_value p_value);
 
 bool ok_value_as_bool(ok_value p_value);
 double ok_value_as_number(ok_value p_value);
+uint64_t ok_value_as_user(ok_value p_value);
+void* ok_value_as_user_ptr(ok_value p_value);
 ok_cstring_view ok_value_as_string(ok_value p_value);
 void* ok_value_as_native_value(ok_value p_value);
 ok_native_fn ok_value_as_native_function(ok_value p_value);

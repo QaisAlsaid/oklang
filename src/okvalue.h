@@ -72,9 +72,9 @@
 #define NUMBER_AS_VALUE(n) number_to_value(n)
 #define NULL_AS_VALUE() TAGGED_VALUE(TAG_NULL_MASK, 0)
 #define BOOL_AS_VALUE(b) TAGGED_VALUE((b) ? TAG_TRUE_MASK : TAG_FALSE_MASK, 0)
-#define OBJECT_AS_VALUE(o) TAGGED_VALUE(TAG_OBJECT_MASK, (uint64_t)(uintptr_t)o)
+#define OBJECT_AS_VALUE(o) TAGGED_VALUE(TAG_OBJECT_MASK, (uint64_t)(uintptr_t)(o))
 #define INT_AS_VALUE(i) TAGGED_VALUE(TAG_INT_MASK, int_to_payload(i))
-#define USER_AS_VALUE(u) TAGGED_VALUE(TAG_USER_MASK, (uint64_t)u)
+#define USER_AS_VALUE(u) TAGGED_VALUE(TAG_USER_MASK, (uint64_t)(u))
 #define USER_PTR_AS_VALUE(u) TAGGED_VALUE(TAG_USER_MASK, (uint64_t)(uintptr_t)(u))
 
 #define VALUE_AS_NUMBER(v) value_to_number(v)

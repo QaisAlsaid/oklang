@@ -113,6 +113,14 @@ ok_value ok_value_number(double p_value) {
   return NUMBER_AS_VALUE(p_value);
 }
 
+ok_value ok_value_user(uint64_t p_value) {
+  return USER_AS_VALUE(p_value);
+}
+
+ok_value ok_value_user_ptr(void* p_value) {
+  return USER_PTR_AS_VALUE(p_value);
+}
+
 ok_value ok_value_string(ok* p_ok, ok_string_view p_string) {
   object_specs specs = {&p_ok->alloc, &p_ok->objects_store};
   object_string* str = create_object_string(p_string, &specs);
@@ -132,6 +140,10 @@ bool ok_value_is_bool(ok_value p_value) {
 
 bool ok_value_is_number(ok_value p_value) {
   return IS_VALUE_NUMBER(p_value);
+}
+
+bool ok_value_is_user(ok_value p_value) {
+  return IS_VALUE_STRICTLY_USER(p_value);
 }
 
 bool ok_value_is_object(ok_value p_value) {
@@ -160,6 +172,14 @@ bool ok_value_as_bool(ok_value p_value) {
 
 double ok_value_as_number(ok_value p_value) {
   return VALUE_AS_NUMBER(p_value);
+}
+
+uint64_t ok_value_as_user(ok_value p_value) {
+  return VALUE_AS_USER(p_value);
+}
+
+void* ok_value_as_user_ptr(ok_value p_value) {
+  return VALUE_AS_USER_PTR(p_value);
 }
 
 ok_cstring_view ok_value_as_string(ok_value p_value) {

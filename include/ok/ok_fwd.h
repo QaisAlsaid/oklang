@@ -8,6 +8,9 @@ extern "C" {
 #include <stdbool.h>
 #include <stdint.h>
 
+// TODO: find a better place
+#define OK_USER_VALUE_MAX ((UINT64_C(1) << 48) - 1)
+
 typedef uint64_t ok_value;
 typedef uint32_t ok_ref;
 
