@@ -168,7 +168,7 @@ void ast_declaration_deinit(ast_declaration* p_declaration);
 bool ast_declaration_print(const ast_declaration* p_declaration);
 string ast_declaration_asprint(const ast_declaration* p_declaration);
 
-ARRAY_DECLARE_DEFAULT(ast_statements_list, ast_statement*)
+ARRAY_DECLARE(ast_statements_list, ast_statement*)
 
 typedef struct {
   ast_statement statement;
@@ -293,7 +293,7 @@ void ast_assign_expression_deinit(ast_assign_expression* p_assign);
 bool ast_assign_expression_print(const ast_assign_expression* p_assign);
 string ast_assign_expression_asprint(const ast_assign_expression* p_assign);
 
-ARRAY_DECLARE_DEFAULT(ast_bindings_list, ast_binding*)
+ARRAY_DECLARE(ast_bindings_list, ast_binding*)
 
 typedef struct {
   ast_expression expression;
@@ -310,7 +310,7 @@ void ast_function_expression_deinit(ast_function_expression* p_function);
 bool ast_function_expression_print(const ast_function_expression* p_function);
 string ast_function_expression_asprint(const ast_function_expression* p_function);
 
-ARRAY_DECLARE_DEFAULT(ast_expressions_list, ast_expression*)
+ARRAY_DECLARE(ast_expressions_list, ast_expression*)
 
 typedef struct {
   ast_expression expression;

@@ -32,6 +32,7 @@ static interpret_result run_until(vm* p_vm, uint32_t p_call_depth);
 static interpret_result create_closure(
     vm* p_vm, execution_state* p_exe, register_file* p_reg, call_frame* p_frame, uint16_t p_dest, uint16_t p_src);
 void interpret_result_deinit(interpret_result* p_interpret_result) {
+  (void)p_interpret_result;
 }
 
 static inline void vm_consume_pending_error(execution_state* p_exe) {
@@ -59,7 +60,7 @@ void vm_init(vm* p_vm, vm_specs p_specs) {
   p_vm->current_execution_state->native_call_depth = 0;
   string_init(&p_vm->current_execution_state->native_error_message, NULL, 0, false, p_vm->alloc);
   register_file_init_warm(&p_vm->current_execution_state->registers, STACK_SIZE, p_specs.alloc);
-  call_stack_init(&p_vm->current_execution_state->call_stack, p_specs.alloc);
+  call_stack_init(&p_vm->current_execution_state->call_stack, p_specs.alloc, NULL);
 }
 
 void vm_deinit(vm* p_vm) {
@@ -67,7 +68,7 @@ void vm_deinit(vm* p_vm) {
   p_vm->globals_store = NULL;
   p_vm->objects_store = NULL;
   p_vm->ok = NULL;
-  call_stack_deinit(&p_vm->current_execution_state->call_stack, p_vm->alloc);
+  call_stack_deinit(&p_vm->current_execution_state->call_stack);
   register_file_deinit(&p_vm->current_execution_state->registers);
   p_vm->current_execution_state->open_upvalues = NULL;
   p_vm->current_execution_state->native_call_depth = 0;
@@ -115,6 +116,7 @@ interpret_result vm_interpret(vm* p_vm, interpret_specs p_specs) {
 }
 
 interpret_result vm_call(vm* p_vm, value p_callee, uint32_t p_argc) {
+  (void)p_callee; // TODO?
   execution_state* exe = p_vm->current_execution_state;
   register_file* reg = &exe->registers;
   const uint32_t call_depth = exe->call_stack.count;
@@ -416,6 +418,7 @@ division_by_zero: {
 
 static interpret_result
 perform_equal(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t p_dest, value p_lhs, value p_rhs) {
+  (void)p_vm;
   const uint32_t base = p_frame->registers_base;
   value lhs = p_lhs;
   value rhs = p_rhs;
@@ -466,6 +469,7 @@ perform_equal(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t p_de
 
 static interpret_result
 perform_not_equal(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t p_dest, value p_lhs, value p_rhs) {
+  (void)p_vm;
   const uint32_t base = p_frame->registers_base;
   value lhs = p_lhs;
   value rhs = p_rhs;
@@ -736,7 +740,7 @@ perform_less_equal(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t
 
 static inline void cleanup_frame(execution_state* p_exe, register_file* p_registers, call_frame* p_frame) {
   close_upvalues(p_exe, p_frame->registers_base);
-  call_stack_remove(&p_exe->call_stack, p_exe->call_stack.count - 1, p_exe->call_stack.count - 1);
+  call_stack_pop(&p_exe->call_stack);
   if (p_exe->call_stack.count > 0) {
     call_frame* caller = &p_exe->call_stack.data[p_exe->call_stack.count - 1];
     p_registers->top = caller->registers_base + caller->closure->function->registers;
@@ -1008,7 +1012,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
                       frame->registers_base,
                       a,
                       p ? reg->top - (frame->registers_base + a + 1) : b,
-                      c == 0 ? RETURN_COUNT_DYNAMIC : c - 1)) {
+                      c == 0 ? RETURN_COUNT_DYNAMIC : (uint32_t)c - 1)) {
         interpret_result result;
         result.status = RUNTIME_ERROR;
         result.top_level_return = NULL_AS_VALUE();
@@ -1034,7 +1038,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
                       frame->registers_base,
                       A,
                       p ? reg->top - (frame->registers_base + A + 1) : B,
-                      C == 0 ? RETURN_COUNT_DYNAMIC : C - 1)) {
+                      C == 0 ? RETURN_COUNT_DYNAMIC : (uint32_t)C - 1)) {
         interpret_result result;
         result.status = RUNTIME_ERROR;
         result.top_level_return = NULL_AS_VALUE();
@@ -1515,6 +1519,7 @@ static inline bool call_native(vm* p_vm,
                                uint32_t p_callee,
                                uint16_t p_argc,
                                uint32_t p_retc) {
+  (void)p_retc; // TODO?
   if (p_argc != p_native->arity) {
     runtime_error(p_vm,
                   "invalid call to native '%s': expected %d arguments, got: %d.",
@@ -1583,6 +1588,7 @@ invalid_call:
 
 static interpret_result create_closure(
     vm* p_vm, execution_state* p_exe, register_file* p_reg, call_frame* p_frame, uint16_t p_dest, uint16_t p_src) {
+  (void)p_exe; // TODO?
   object_function* function = VALUE_AS_FUNCTION(p_frame->closure->function->chunk.constants.data[p_src]);
   object_specs s = {p_vm->alloc, p_vm->objects_store};
   object_closure* closure = create_object_closure(function, &s);
@@ -1658,12 +1664,12 @@ static void close_upvalues(execution_state* p_exe, uint32_t p_uptill) {
   }
 }
 
-ARRAY_DEFINE_DEFAULT(register_array, value, ARRAY_DEFAULT_TYPE_DEINIT)
-ARRAY_DEFINE_DEFAULT(call_stack, call_frame, ARRAY_DEFAULT_TYPE_DEINIT);
+ARRAY_DEFINE(register_array, value, ARRAY_DEFAULT_TYPE_DEINIT)
+ARRAY_DEFINE(call_stack, call_frame, ARRAY_DEFAULT_TYPE_DEINIT)
 
 void register_file_init(register_file* p_registers, allocators* p_alloc) {
   p_registers->top = 0;
-  register_array_init(&p_registers->array, p_alloc);
+  register_array_init(&p_registers->array, p_alloc, NULL);
 }
 
 bool register_file_init_warm(register_file* p_registers, uint32_t p_initial_capacity, allocators* p_alloc) {
@@ -1681,6 +1687,6 @@ bool register_file_init_warm(register_file* p_registers, uint32_t p_initial_capa
 
 void register_file_deinit(register_file* p_registers) {
   allocators* alloc = p_registers->array.alloc;
-  register_array_deinit(&p_registers->array, alloc);
+  register_array_deinit(&p_registers->array);
   register_file_init(p_registers, alloc);
 }

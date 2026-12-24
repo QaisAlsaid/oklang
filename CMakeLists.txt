@@ -68,6 +68,7 @@ target_include_directories(ok PUBLIC
 )
 
 target_compile_options(ok PRIVATE
+  -Werror
   -Wall
   -Wextra
   -Wpedantic

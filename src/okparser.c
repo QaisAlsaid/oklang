@@ -6,8 +6,6 @@
 #include "okparser.h"
 #include "okutils.h"
 
-static precedence get_precedence(token_type p_type);
-
 static ast_root* parse_root(parser* p_parser);
 static ast_expression* parse_expression(parser* p_parser, precedence p_precedence);
 static ast_statement* parse_statement(parser* p_parser);
@@ -35,8 +33,6 @@ error_at_noted(parser* p_parser, token p_token, const ok_string_view p_message, 
 
 static bool advance(parser* p_parser);
 static bool expect(parser* p_parser, token_type p_type, const ok_string_view p_message);
-static token current(parser* p_parser);
-static token peek(parser* p_parser);
 static void sync_state(parser* p_parser);
 
 static ast_expression* parse_unary_prefix(parser* p_parser, token p_trigger);
@@ -332,6 +328,7 @@ ast_expression* parse_unary_prefix(parser* p_parser, token p_trigger) {
 }
 
 ast_expression* parse_grouping(parser* p_parser, token p_trigger) {
+  (void)p_trigger;
   allocators* alloc = p_parser->alloc;
   if (!advance(p_parser)) {
     return NULL;
@@ -452,6 +449,7 @@ ast_expression* parse_null(parser* p_parser, token p_trigger) {
 }
 
 static ast_expression* parse_function(parser* p_parser, token p_trigger) {
+  (void)p_trigger;
   allocators* alloc = p_parser->alloc;
   token fu_tok = p_parser->previous;
   if (p_parser->current.type != TOKEN_LEFT_PAREN) {
@@ -489,7 +487,7 @@ static ast_expression* parse_function(parser* p_parser, token p_trigger) {
   ast_function_expression_init(fu, fu_tok, params, body, &s);
   return (ast_expression*)fu;
 free_bind_list:
-  ast_bindings_list_deinit(&params, alloc);
+  ast_bindings_list_deinit(&params);
   return NULL;
 }
 
@@ -533,6 +531,8 @@ static bool is_lvalue(ast_expression* p_expression) {
 
 ast_expression* parse_assign_expression(
     parser* p_parser, ast_expression* p_left, precedence p_precedence, bool is_right_associative, token p_trigger) {
+  (void)p_precedence;
+  (void)is_right_associative;
   allocators* alloc = p_parser->alloc;
   advance(p_parser);
   if (!is_lvalue(p_left)) {
@@ -564,6 +564,9 @@ fail:
 
 ast_expression* parse_call(
     parser* p_parser, ast_expression* p_left, precedence p_precedence, bool is_right_associative, token p_trigger) {
+  (void)p_precedence;
+  (void)is_right_associative;
+  (void)p_trigger;
   allocators* alloc = p_parser->alloc;
   token trigger = p_parser->previous;
   ast_expressions_list args = parse_expressions_list(p_parser, TOKEN_COMMA, TOKEN_RIGHT_PAREN);
@@ -581,7 +584,7 @@ ast_expression* parse_call(
              ok_create_string_view("failed to allocate memory for call node.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
     ast_dispatch_deinit((ast_node*)p_left);
     alloc->release(alloc, p_left);
-    ast_expressions_list_deinit(&args, alloc);
+    ast_expressions_list_deinit(&args);
     return NULL;
   }
   ast_specs s = {alloc};
@@ -935,7 +938,7 @@ ast_function_declaration* parse_function_declaration(parser* p_parser,
   ast_function_declaration_init(fu, binding, params, body, p_declaration_modifiers, fu_tok, &s);
   return fu;
 free_bind_list:
-  ast_bindings_list_deinit(&params, alloc);
+  ast_bindings_list_deinit(&params);
 free_bind:
   ast_binding_deinit(binding);
   alloc->release(alloc, binding);
@@ -1037,7 +1040,7 @@ ast_compound_statement* parse_compound_statement(parser* p_parser) {
   allocators* alloc = p_parser->alloc;
   token trigger = p_parser->previous;
   ast_statements_list list;
-  ast_statements_list_init(&list, alloc);
+  ast_statements_list_init(&list, alloc, alloc);
   while (p_parser->current.type != TOKEN_RIGHT_BRACE && p_parser->current.type != TOKEN_EOF) {
     if (!advance(p_parser)) {
       goto fail;
@@ -1070,7 +1073,7 @@ ast_compound_statement* parse_compound_statement(parser* p_parser) {
   compound->statements = list;
   return compound;
 fail:
-  ast_statements_list_deinit(&list, alloc);
+  ast_statements_list_deinit(&list);
   return NULL;
 }
 
@@ -1160,7 +1163,6 @@ ast_while_statement* parse_while_statement(parser* p_parser) {
     error_at(p_parser,
              p_parser->previous,
              ok_create_string_view("failed to allocate memory for while node.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
-  fail:
     ast_dispatch_deinit((ast_node*)body);
     alloc->release(alloc, body);
   fail_cond:
@@ -1331,7 +1333,7 @@ ast_bindings_list
 parse_bindings_list(parser* p_parser, ast_binding_modifiers_t p_allowed_binds, token_type p_delim, token_type p_end) {
   allocators* alloc = p_parser->alloc;
   ast_bindings_list list;
-  ast_bindings_list_init(&list, alloc);
+  ast_bindings_list_init(&list, alloc, alloc);
   while (p_parser->current.type != p_end && p_parser->current.type != TOKEN_EOF) {
     ast_binding_modifiers_t binds = parse_binding_modifiers(p_parser, p_allowed_binds);
     token tok = p_parser->previous;
@@ -1385,8 +1387,9 @@ parse_bindings_list(parser* p_parser, ast_binding_modifiers_t p_allowed_binds, t
   }
   return list;
 free_bind_list:
-  ast_bindings_list_deinit(&list, alloc);
-  ast_bindings_list_init(&list, alloc);
+  ast_bindings_list_deinit(&list);
+  ast_bindings_list_init(&list, alloc, alloc);
+  // TODO: use userdata instead
   list.capacity = 1; // dirty way to signal failure.
   return list;
 }
@@ -1394,7 +1397,7 @@ free_bind_list:
 ast_expressions_list parse_expressions_list(parser* p_parser, token_type p_delim, token_type p_end) {
   allocators* alloc = p_parser->alloc;
   ast_expressions_list list;
-  ast_expressions_list_init(&list, alloc);
+  ast_expressions_list_init(&list, alloc, alloc);
   while (p_parser->current.type != p_end && p_parser->current.type != TOKEN_EOF) {
     advance(p_parser);
     ast_expression* expr = parse_expression(p_parser, PREC_NONE);
@@ -1424,8 +1427,9 @@ ast_expressions_list parse_expressions_list(parser* p_parser, token_type p_delim
   }
   return list;
 free_expr_list:
-  ast_expressions_list_deinit(&list, alloc);
-  ast_expressions_list_init(&list, alloc);
+  ast_expressions_list_deinit(&list);
+  ast_expressions_list_init(&list, alloc, alloc);
+  // TODO: use userdata instead
   list.capacity = 1;
   return list;
 }

@@ -7,6 +7,7 @@
 #include "okfwd.h"
 #include "okglobals_store.h"
 #include "okindex.h"
+#include "okmap.h"
 #include "okobject.h"
 #include "okobject_store.h"
 
@@ -87,7 +88,7 @@ typedef struct {
   lvalue_kind kind;
   union {
     location variable;
-  };
+  } loc;
 } lvalue;
 
 typedef struct {
@@ -97,10 +98,11 @@ typedef struct {
   uint32_t count;
 } expression_result;
 
-ARRAY_DECLARE_DEFAULT(uint16_array, uint16_t)
-TABLE_DECLARE_DEFAULT(scope_registers, hashed_string, uint16_t /* index to the scope's registers array */, hash_t)
-ARRAY_DECLARE_DEFAULT(registers, _register)
-ARRAY_DECLARE_DEFAULT(upvalues, upvalue)
+ARRAY_DECLARE(uint16_array, uint16_t)
+
+MAP_DECLARE(scope_registers, string, uint16_t /* index to scope's registers array */, ok_string_view, hash_t)
+ARRAY_DECLARE(registers, _register)
+ARRAY_DECLARE(upvalues, upvalue)
 
 typedef struct {
   scope_registers registers_table; // indices into the scope's registers
@@ -109,7 +111,7 @@ typedef struct {
   bool captures_any;
 } scope;
 
-ARRAY_DECLARE_DEFAULT(scopes, scope)
+ARRAY_DECLARE(scopes, scope)
 
 typedef struct {
   uint32_t scope_depth;
@@ -120,7 +122,7 @@ typedef struct {
   bool continue_forward;
 } loop_context;
 
-ARRAY_DECLARE_DEFAULT(loop_stack, loop_context)
+ARRAY_DECLARE(loop_stack, loop_context)
 
 typedef enum {
   FUNCTION_NONE = 0,
@@ -149,7 +151,7 @@ typedef struct {
   register_allocator register_allocator;
 } compile_context;
 
-ARRAY_DECLARE_DEFAULT(compile_contexts, compile_context)
+ARRAY_DECLARE(compile_contexts, compile_context)
 struct compiler {
   ok_source* source;
   allocators* alloc;

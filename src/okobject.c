@@ -10,6 +10,7 @@ static void object_init(object* p_object, uint32_t p_type) {
 }
 
 static void object_deinit(object* p_object) {
+  (void)p_object;
 }
 
 uint32_t object_get_type(object* p_object) {
@@ -57,13 +58,14 @@ static void object_function_init(object_function* p_object_function,
   p_object_function->name = p_name;
   p_object_function->arity = p_arity;
   p_object_function->registers = 0;
-  upvalue_descriptor_array_init(&p_object_function->upvalues, p_specs->alloc);
+  upvalue_descriptor_array_init(&p_object_function->upvalues, p_specs->alloc, NULL);
   chunk_init(&p_object_function->chunk, p_specs->alloc);
 }
 
 static void object_function_deinit(object_function* p_object_function, object_specs* p_specs) {
+  (void)p_specs;
   chunk_deinit(&p_object_function->chunk);
-  upvalue_descriptor_array_deinit(&p_object_function->upvalues, p_specs->alloc);
+  upvalue_descriptor_array_deinit(&p_object_function->upvalues);
   p_object_function->arity = 0;
   p_object_function->name = NULL;
   object_deinit(&p_object_function->object);
@@ -79,18 +81,19 @@ object_function* create_object_function(object_string* p_name, uint16_t p_arity,
   return object_fu;
 }
 
-ARRAY_DEFINE_DEFAULT(upvalue_array, object_upvalue*, ARRAY_DEFAULT_TYPE_DEINIT)
-ARRAY_DEFINE(upvalue_descriptor_array, upvalue_descriptor, uint16_t, UINT16_MAX, ARRAY_DEFAULT_TYPE_DEINIT)
+ARRAY_DEFINE(upvalue_array, object_upvalue*, ARRAY_DEFAULT_TYPE_DEINIT)
+ARRAY_DEFINE(upvalue_descriptor_array, upvalue_descriptor, ARRAY_DEFAULT_TYPE_DEINIT)
 
 static void object_closure_init(object_closure* p_closure, object_function* p_function, object_specs* p_specs) {
   object_init(&p_closure->object, OBJ_CLOSURE);
   p_closure->function = p_function;
-  upvalue_array_init(&p_closure->upvalues, p_specs->alloc);
+  upvalue_array_init(&p_closure->upvalues, p_specs->alloc, NULL);
   upvalue_array_grow(&p_closure->upvalues, p_function->upvalues.count);
 }
 
 static void object_closure_deinit(object_closure* p_closure, object_specs* p_specs) {
-  upvalue_array_deinit(&p_closure->upvalues, p_specs->alloc);
+  (void)p_specs;
+  upvalue_array_deinit(&p_closure->upvalues);
   p_closure->function = NULL;
   object_deinit(&p_closure->object);
 }
@@ -106,6 +109,7 @@ object_closure* create_object_closure(object_function* p_function, object_specs*
 }
 
 static void object_upvalue_init(object_upvalue* p_object_upvalue, uint32_t p_location, object_specs* p_specs) {
+  (void)p_specs;
   object_init(&p_object_upvalue->object, OBJ_UPVALUE);
   p_object_upvalue->info = p_location & 0x00ffffff;
   p_object_upvalue->next = NULL;
@@ -113,6 +117,7 @@ static void object_upvalue_init(object_upvalue* p_object_upvalue, uint32_t p_loc
 }
 
 static void object_upvalue_deinit(object_upvalue* p_object_upvalue, object_specs* p_specs) {
+  (void)p_specs;
   p_object_upvalue->closed = NULL_AS_VALUE();
   p_object_upvalue->next = NULL;
   p_object_upvalue->info = 0;
@@ -156,12 +161,14 @@ void object_native_value_init(object_native_value* p_native_value,
                               void* p_user_data,
                               ok_native_destructor p_destructor,
                               object_specs* p_specs) {
+  (void)p_specs;
   object_init(&p_native_value->object, OBJ_NATIVE_VALUE);
   p_native_value->user_data = p_user_data;
   p_native_value->destructor = p_destructor;
 }
 
 void object_native_value_deinit(object_native_value* p_native_value, object_specs* p_specs) {
+  (void)p_specs;
   if (p_native_value->destructor) {
     p_native_value->destructor(p_native_value->user_data);
   }
@@ -256,14 +263,14 @@ void object_debug_print(object* p_object) {
   }
   case OBJ_CLOSURE: {
     object_closure* closure = (object_closure*)p_object;
-    printf("<closure %s a: %d u: %d>",
+    printf("<closure %s a: %d u: %zu>",
            closure->function->name->string.chars,
            closure->function->arity,
            closure->function->upvalues.count);
     break;
   }
   case OBJ_UPVALUE: {
-    printf("<upvalue %p>", p_object);
+    printf("<upvalue %p>", (void*)p_object);
     break;
   }
   case OBJ_NATIVE_VALUE: {
@@ -272,7 +279,7 @@ void object_debug_print(object* p_object) {
   }
   case OBJ_NATIVE_FUNCTION: {
     object_native_function* fu = (object_native_function*)p_object;
-    printf("<native function %s a: %d %p>", fu->name.chars, fu->arity, fu->function);
+    printf("<native function %s a: %d %p>", fu->name.chars, fu->arity, (void*)(uintptr_t)fu->function);
     break;
   }
   }

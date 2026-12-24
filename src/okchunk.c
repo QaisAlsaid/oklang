@@ -6,10 +6,10 @@
 #include "okchunk.h"
 #include "okutils.h"
 
-ARRAY_DEFINE_DEFAULT(code, word, ARRAY_DEFAULT_TYPE_DEINIT)
-ARRAY_DEFINE_DEFAULT(source_info, ok_line_info_repeated, ARRAY_DEFAULT_TYPE_DEINIT)
-#define IDENTIFIERS_DEINIT(x, a) string_deinit(x, a)
-ARRAY_DEFINE(identifiers, string, uint32_t, UINT32_MAX, IDENTIFIERS_DEINIT)
+ARRAY_DEFINE(code, word, ARRAY_DEFAULT_TYPE_DEINIT)
+ARRAY_DEFINE(source_info, ok_line_info_repeated, ARRAY_DEFAULT_TYPE_DEINIT)
+#define IDENTIFIERS_DEINIT(str, userdata) string_deinit((str), (allocators*)(userdata))
+ARRAY_DEFINE(identifiers, string, IDENTIFIERS_DEINIT)
 
 bool source_info_write(source_info* p_source_info, const ok_line_info_repeated p_line_info) {
   if (p_source_info->count == 0) {
@@ -27,17 +27,17 @@ bool source_info_write(source_info* p_source_info, const ok_line_info_repeated p
 
 void chunk_init(chunk* p_chunk, allocators* p_alloc) {
   p_chunk->alloc = p_alloc;
-  code_init(&p_chunk->code, p_alloc);
-  identifiers_init(&p_chunk->identifiers, p_alloc);
-  value_array_init(&p_chunk->constants, p_alloc);
-  source_info_init(&p_chunk->source_info, p_alloc);
+  code_init(&p_chunk->code, p_alloc, NULL);
+  identifiers_init(&p_chunk->identifiers, p_alloc, p_alloc);
+  value_array_init(&p_chunk->constants, p_alloc, NULL);
+  source_info_init(&p_chunk->source_info, p_alloc, NULL);
 }
 
 void chunk_deinit(chunk* p_chunk) {
-  code_deinit(&p_chunk->code, p_chunk->alloc);
-  identifiers_deinit(&p_chunk->identifiers, p_chunk->alloc);
-  value_array_deinit(&p_chunk->constants, p_chunk->alloc);
-  source_info_deinit(&p_chunk->source_info, p_chunk->alloc);
+  code_deinit(&p_chunk->code);
+  identifiers_deinit(&p_chunk->identifiers);
+  value_array_deinit(&p_chunk->constants);
+  source_info_deinit(&p_chunk->source_info);
 }
 
 bool chunk_write_word(chunk* p_chunk, const word p_word, const ok_line_info p_line_info) {
@@ -66,10 +66,9 @@ bool chunk_write_word2(chunk* p_chunk, const word2 p_words, const ok_line_info p
 }
 
 index_wrapper chunk_add_constant(chunk* p_chunk, const value p_constant, const ok_line_info p_line_info) {
+  (void)p_line_info;
   if (p_chunk->constants.count >= CONSTANTS_MAX) {
-    return (index_wrapper){
-        0, 0, CONSTANT_OVERFLOW
-    };
+    return (index_wrapper){0, 0, CONSTANT_OVERFLOW};
   }
   if (!value_array_append(&p_chunk->constants, p_constant)) {
     return (index_wrapper){0, 0, CONSTANT_ALLOCATION_FAILED};
@@ -78,10 +77,9 @@ index_wrapper chunk_add_constant(chunk* p_chunk, const value p_constant, const o
 }
 
 index_wrapper chunk_add_identifier(chunk* p_chunk, const ok_string_view p_identifier, const ok_line_info p_line_info) {
+  (void)p_line_info;
   if (p_chunk->identifiers.count >= IDENTIFIERS_MAX) {
-    return (index_wrapper){
-        0, 0, IDENTIFIER_OVERFLOW
-    };
+    return (index_wrapper){0, 0, IDENTIFIER_OVERFLOW};
   }
   string owned = create_string_from_string_view(p_identifier, p_chunk->alloc);
   if (owned.chars == NULL) {

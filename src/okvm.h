@@ -6,7 +6,7 @@
 #include "okfwd.h"
 #include "okobject.h"
 
-ARRAY_DECLARE_DEFAULT(register_array, value)
+ARRAY_DECLARE(register_array, value)
 
 typedef struct {
   uint32_t top;
@@ -17,7 +17,8 @@ void register_file_init(register_file* p_registers, allocators* p_alloc);
 bool register_file_init_warm(register_file* p_registers, uint32_t p_initial_capacity, allocators* p_alloc);
 void register_file_deinit(register_file* p_registers);
 
-enum { RETURN_COUNT_DYNAMIC = UINT32_MAX };
+#define RETURN_COUNT_DYNAMIC UINT32_MAX
+
 typedef struct {
   object_closure* closure;
   uint32_t* ip;
@@ -26,7 +27,7 @@ typedef struct {
   uint32_t return_count;
 } call_frame;
 
-ARRAY_DECLARE_DEFAULT(call_stack, call_frame)
+ARRAY_DECLARE(call_stack, call_frame)
 
 typedef struct {
   call_stack call_stack;

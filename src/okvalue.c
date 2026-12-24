@@ -16,4 +16,4 @@ void value_debug_print(value p_value) {
   }
 }
 
-ARRAY_DEFINE(value_array, value, uint32_t, UINT32_MAX, ARRAY_DEFAULT_TYPE_DEINIT)
+ARRAY_DEFINE(value_array, value, ARRAY_DEFAULT_TYPE_DEINIT)

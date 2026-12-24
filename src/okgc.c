@@ -16,7 +16,7 @@
 #define GC_INITIAL_THRESHOLD (1024 * 1024)
 #define GC_GROWTH_FACTOR 2
 
-ARRAY_DEFINE_DEFAULT(grays, object*, ARRAY_DEFAULT_TYPE_DEINIT)
+ARRAY_DEFINE(grays, object*, ARRAY_DEFAULT_TYPE_DEINIT)
 
 void gc_init(gc* p_gc, object_store* p_heap, allocators* p_alloc) {
   p_gc->compiler = NULL;
@@ -27,13 +27,13 @@ void gc_init(gc* p_gc, object_store* p_heap, allocators* p_alloc) {
   p_gc->raw_alloc_wrapper = create_raw_allocators_wrapper(p_alloc->raw_allocators);
   p_gc->allocated_bytes = 0;
   p_gc->next = 1024 * 1024; // 1mb
-  grays_init(&p_gc->grays, &p_gc->raw_alloc_wrapper);
+  grays_init(&p_gc->grays, &p_gc->raw_alloc_wrapper, NULL);
   p_gc->guarded = NULL_AS_VALUE();
   p_gc->is_paused = false;
 }
 
 void gc_deinit(gc* p_gc) {
-  grays_deinit(&p_gc->grays, &p_gc->raw_alloc_wrapper);
+  grays_deinit(&p_gc->grays);
   p_gc->guarded = NULL_AS_VALUE();
   p_gc->compiler = NULL;
   p_gc->globals_store = NULL;
@@ -45,7 +45,6 @@ void gc_deinit(gc* p_gc) {
 }
 
 bool gc_guard_up(gc* p_gc, value p_value) {
-  // strict check: raw doubles can alias the non strict null tag bits
   if (!IS_VALUE_STRICTLY_NULL(p_gc->guarded)) {
     return false;
   }
@@ -114,10 +113,6 @@ static bool mark_object(gc* p_gc, object* p_object) {
 }
 
 static bool mark_value(gc* p_gc, value p_value) {
-  // strict check is required here: marked values come from registers, constants,
-  // globals, closed upvalues. and raw doubles whose payload bits alias the
-  // tag space (e.g. 19.0, 23.0, 27.0...) would otherwise be treated as object
-  // pointers and crash the marker (found via OK_AGGRESSIVE_GC on *_long tests).
   if (IS_VALUE_STRICTLY_OBJECT(p_value) && !mark_object(p_gc, VALUE_AS_OBJECT(p_value))) {
     return false;
   }
@@ -295,7 +290,7 @@ static bool trace(gc* p_gc) {
     if (!trace_object(p_gc, obj)) {
       return false;
     }
-    if (!grays_remove(&p_gc->grays, index, index)) {
+    if (!grays_remove(&p_gc->grays, index, index + 1)) {
       return false;
     }
   }

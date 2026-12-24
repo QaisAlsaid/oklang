@@ -23,59 +23,60 @@ typedef struct {
   uint8_t extra;
 } field;
 
-static bool disassemble_field(disassembler* p_disassembler, field p_field) {
-  switch (p_field.type) {
-  case FIELD_HIDDEN: {
-    return false;
-  }
-  case FIELD_PRESERVED: {
-    printf("%4d", p_field.value);
-    return true;
-  }
-  case FIELD_CONSTANT: {
-    printf("%4d '", p_field.value);
-    value_debug_print(p_disassembler->chunk->constants.data[p_field.value]);
-    printf("'\n");
-    return true;
-  }
-  case FIELD_GLOBAL: {
-    printf("%4d '", p_field.value);
-    value_debug_print(p_disassembler->globals_store->global_values.data[p_field.value]);
-    printf("'\n");
-    return true;
-  }
-  case FIELD_BOOLEAN: {
-    printf(p_field.value ? "    true" : "   false");
-    return true;
-  }
-  case FIELD_NULL: {
-    printf("    null");
-    return true;
-  }
-  case FIELD_KPROTO: {
-    const value vproto = p_disassembler->chunk->constants.data[p_field.value];
-    printf("%4d ...", p_field.value);
-    const object_function* proto = VALUE_AS_FUNCTION(vproto);
-    value_debug_print(vproto);
-    printf("\n");
-    for (uint32_t i = 0; i < proto->upvalues.count; ++i) {
-      upvalue_descriptor ud = proto->upvalues.data[i];
-      printf("    UP %4d, %s", ud.index, ud.is_local ? "local" : "up");
-    }
-    return true;
-  }
-  }
-  return false;
-}
-
-static void
-disassemble(disassembler* p_dissasembler, ok_cstring_view p_opname, field* p_fields, uint32_t p_fields_count) {
-  printf("%-16s\n", p_opname.chars);
-  for (uint32_t i = 0; i < p_fields_count; ++i) {
-    disassemble_field(p_dissasembler, p_fields[i]);
-  }
-  printf("\n");
-}
+// static bool disassemble_field(disassembler* p_disassembler, field p_field) {
+//   switch (p_field.type) {
+//   case FIELD_HIDDEN: {
+//     return false;
+//   }
+//   case FIELD_PRESERVED: {
+//     printf("%4d", p_field.value);
+//     return true;
+//   }
+//   case FIELD_CONSTANT: {
+//     printf("%4d '", p_field.value);
+//     value_debug_print(p_disassembler->chunk->constants.data[p_field.value]);
+//     printf("'\n");
+//     return true;
+//   }
+//   case FIELD_GLOBAL: {
+//     printf("%4d '", p_field.value);
+//     value_debug_print(p_disassembler->globals_store->global_values.data[p_field.value]);
+//     printf("'\n");
+//     return true;
+//   }
+//   case FIELD_BOOLEAN: {
+//     printf(p_field.value ? "    true" : "   false");
+//     return true;
+//   }
+//   case FIELD_NULL: {
+//     printf("    null");
+//     return true;
+//   }
+//   case FIELD_KPROTO: {
+//     const value vproto = p_disassembler->chunk->constants.data[p_field.value];
+//     printf("%4d ...", p_field.value);
+//     const object_function* proto = VALUE_AS_FUNCTION(vproto);
+//     value_debug_print(vproto);
+//     printf("\n");
+//     for (uint32_t i = 0; i < proto->upvalues.count; ++i) {
+//       upvalue_descriptor ud = proto->upvalues.data[i];
+//       printf("    UP %4d, %s", ud.index, ud.is_local ? "local" : "up");
+//     }
+//     return true;
+//   }
+//   }
+//   return false;
+// }
+//
+// static void
+// disassemble(disassembler* p_dissasembler, ok_cstring_view p_opname, field* p_fields, uint32_t p_fields_count) {
+//   printf("%-16s\n", p_opname.chars);
+//   for (uint32_t i = 0; i < p_fields_count; ++i) {
+//     disassemble_field(p_dissasembler, p_fields[i]);
+//   }
+//   printf("\n");
+// }
+//
 
 void disassembler_init(disassembler* p_disassembler, disassembler_specs p_specs) {
   p_disassembler->chunk = p_specs.chunk;

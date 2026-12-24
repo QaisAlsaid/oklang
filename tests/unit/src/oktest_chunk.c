@@ -36,7 +36,7 @@ void test_encode_decode_oppabprime() {
     TEST_ASSERT_EQUAL_UINT8(UINT16_C(0x0f54), bprime_of(w));
   }
   {
-    word w = encode_oppabc(OP_MOVE, true, UINT16_C(0x0fff), UINT16_C(0x0fff));
+    word w = encode_oppabprime(OP_MOVE, true, UINT16_C(0x0fff), UINT16_C(0x0fff));
     TEST_ASSERT_EQUAL_UINT8(OP_MOVE, op_of(w));
     TEST_ASSERT_TRUE(p_of(w));
     TEST_ASSERT_EQUAL_UINT16(UINT16_C(0x0fff), aprime_of(w));
@@ -61,20 +61,22 @@ void test_encode_decode_oppA() {
 
 void test_encode_decode_OPPABC() {
   {
-    word2 w2 = encode_OPPABC(OP_ADD_LONG, false, UINT16_C(0x4643), UINT16_C(0x4341), UINT16_C(0x4d50));
-    TEST_ASSERT_EQUAL_UINT8(OP_ADD_LONG, OP_of(w2));
-    TEST_ASSERT_FALSE(P_of(w2));
+    word2 w2 = encode_OPPABCQ(OP_ADD_LONG, false, UINT16_C(0x4643), UINT16_C(0x4341), UINT16_C(0x4d50), true);
+    TEST_ASSERT_EQUAL_UINT8(OP_ADD_LONG, op_of(w2));
+    TEST_ASSERT_FALSE(p_of(w2));
     TEST_ASSERT_EQUAL_UINT16(UINT16_C(0x4643), A_of(w2));
     TEST_ASSERT_EQUAL_UINT16(UINT16_C(0x4341), B_of(w2));
     TEST_ASSERT_EQUAL_UINT16(UINT16_C(0x4d50), C_of(w2));
+    TEST_ASSERT_TRUE(Q_of(w2));
   }
   {
-    word2 w2 = encode_OPPABC(OP_SUBTRACT_LONG, true, UINT16_C(0xffff), UINT16_C(0xffff), UINT16_C(0xffff));
-    TEST_ASSERT_EQUAL_UINT8(OP_SUBTRACT_LONG, OP_of(w2));
-    TEST_ASSERT_TRUE(P_of(w2));
+    word2 w2 = encode_OPPABCQ(OP_SUBTRACT_LONG, true, UINT16_C(0xffff), UINT16_C(0xffff), UINT16_C(0xffff), false);
+    TEST_ASSERT_EQUAL_UINT8(OP_SUBTRACT_LONG, op_of(w2));
+    TEST_ASSERT_TRUE(p_of(w2));
     TEST_ASSERT_EQUAL_UINT16(UINT16_C(0xffff), A_of(w2));
     TEST_ASSERT_EQUAL_UINT16(UINT16_C(0xffff), B_of(w2));
     TEST_ASSERT_EQUAL_UINT16(UINT16_C(0xffff), C_of(w2));
+    TEST_ASSERT_FALSE(Q_of(w2));
   }
 }
 

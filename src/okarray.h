@@ -1,45 +1,55 @@
-#ifndef OK_ARRAY_HPP
-#define OK_ARRAY_HPP
+#ifndef OK_ARRAY_H
+#define OK_ARRAY_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <string.h> // for memcpy
 
 #include "okmm.h"
 
-#define ARRAY_DEFAULT_TYPE_DEINIT(x, a)
+#define ARRAY_DEFAULT_TYPE_DEINIT(t, userdata)
 
-#define ARRAY_DECLARE_DEFAULT(name, type) ARRAY_DECLARE(name, type, uint32_t)
-#define ARRAY_DEFINE_DEFAULT(name, type, deinit_type) ARRAY_DEFINE(name, type, uint32_t, UINT32_MAX, deinit_type)
-
-#define ARRAY_DECLARE(name, type, size_type)                                                                           \
+#define ARRAY_DECLARE(name, type)                                                                                      \
   typedef struct name name;                                                                                            \
   struct name {                                                                                                        \
-    size_type count;                                                                                                   \
-    size_type capacity;                                                                                                \
     type* data;                                                                                                        \
+    size_t count;                                                                                                      \
+    size_t capacity;                                                                                                   \
+    size_t max_elements;                                                                                               \
     allocators* alloc;                                                                                                 \
+    void* userdata;                                                                                                    \
   };                                                                                                                   \
                                                                                                                        \
-  void name##_init(name* p_array, allocators* p_alloc);                                                                \
-  void name##_deinit(name* p_array, allocators* p_alloc);                                                              \
+  void name##_init(name* p_array, allocators* p_alloc, void* p_userdata);                                              \
+  void name##_deinit(name* p_array);                                                                                   \
   void name##_free_storage(name* p_array);                                                                             \
-  bool name##_grow(name* p_array, const size_type p_new_capacity);                                                     \
-  bool name##_append(name* p_array, type p_element);                                                                   \
-  bool name##_append_n(name* p_array, const type* p_elements, const size_type p_elements_count);                       \
-  bool name##_remove(name* p_array, const size_type p_first, const size_type p_last);                                  \
-  bool name##_pop(name* p_array);
+  bool name##_grow(name* p_array, const size_t p_new_capacity);                               /* false: oom */         \
+  bool name##_append(name* p_array, type p_element);                                          /* false: oom */         \
+  bool name##_append_n(name* p_array, const type* p_elements, const size_t p_elements_count); /* false: oom */         \
+                                                                                                                       \
+  /* [p_first, p_last) */                                                                                              \
+  bool name##_remove(name* p_array, const size_t p_first, const size_t p_last); /* false: out of range */              \
+  bool name##_pop(name* p_array);                                               /* flase: oom */                       \
+  bool name##_insert(name* p_array,                                                                                    \
+                     const size_t p_at,                                                                                \
+                     const type* p_elements,                                                                           \
+                     const size_t p_elements_count);      /* false: out of range or oom */                             \
+  bool name##_ensure(name* p_array, const size_t p_size); /* false: oom */
 
-#define ARRAY_DEFINE(name, type, size_type, size_type_max, deinit_type)                                                \
-  void name##_init(name* p_array, allocators* p_alloc) {                                                               \
+#define ARRAY_DEFINE(name, type, deinit)                                                                               \
+  void name##_init(name* p_array, allocators* p_alloc, void* p_userdata) {                                             \
     p_array->count = 0;                                                                                                \
     p_array->capacity = 0;                                                                                             \
     p_array->data = NULL;                                                                                              \
     p_array->alloc = p_alloc;                                                                                          \
+    p_array->userdata = p_userdata;                                                                                    \
+    p_array->max_elements = SIZE_MAX / sizeof(type);                                                                   \
   }                                                                                                                    \
                                                                                                                        \
-  void name##_deinit(name* p_array, allocators* p_alloc) {                                                             \
-    for (size_type i = 0; i < p_array->count; ++i) {                                                                   \
-      deinit_type(&p_array->data[i], p_array->alloc);                                                                  \
+  void name##_deinit(name* p_array) {                                                                                  \
+    for (size_t i = 0; i < p_array->count; ++i) {                                                                      \
+      deinit(&p_array->data[i], p_array->userdata);                                                                    \
     }                                                                                                                  \
     name##_free_storage(p_array);                                                                                      \
   }                                                                                                                    \
@@ -48,14 +58,14 @@
     if (p_array->data != NULL) {                                                                                       \
       p_array->alloc->reallocate(p_array->alloc, p_array->data, sizeof(type) * p_array->capacity, 0);                  \
     }                                                                                                                  \
-    name##_init(p_array, p_array->alloc);                                                                              \
+    name##_init(p_array, p_array->alloc, p_array->userdata);                                                           \
   }                                                                                                                    \
                                                                                                                        \
-  bool name##_grow(name* p_array, const size_type p_new_capacity) {                                                    \
+  bool name##_grow(name* p_array, const size_t p_new_capacity) {                                                       \
+    if (p_new_capacity > p_array->max_elements || p_new_capacity < p_array->count) {                                   \
+      return false;                                                                                                    \
+    }                                                                                                                  \
     if (p_new_capacity == p_array->capacity) {                                                                         \
-      if (p_array->capacity == p_array->count) {                                                                       \
-        return false;                                                                                                  \
-      }                                                                                                                \
       return true;                                                                                                     \
     }                                                                                                                  \
     type* ptr = (type*)p_array->alloc->reallocate(                                                                     \
@@ -68,44 +78,52 @@
     return true;                                                                                                       \
   }                                                                                                                    \
                                                                                                                        \
-  bool name##_append(name* p_array, type p_element) {                                                                  \
-    if (p_array->capacity < p_array->count + 1) {                                                                      \
-      const size_t new_capacity = array_grow_capacity(p_array->capacity, 0, size_type_max);                            \
-      if (!name##_grow(p_array, (size_type)new_capacity)) {                                                            \
-        return false;                                                                                                  \
-      }                                                                                                                \
+  bool name##_ensure(name* p_array, const size_t p_min_capacity) {                                                     \
+    if (p_min_capacity <= p_array->capacity) {                                                                         \
+      return true;                                                                                                     \
     }                                                                                                                  \
-    p_array->data[p_array->count] = p_element;                                                                         \
-    p_array->count++;                                                                                                  \
+    const size_t new_cap = array_calc_grow_capacity(p_array->capacity, p_min_capacity, p_array->max_elements);         \
+    return new_cap != 0 && name##_grow(p_array, new_cap);                                                              \
+  }                                                                                                                    \
+                                                                                                                       \
+  bool name##_append(name* p_array, type p_element) {                                                                  \
+    if (p_array->count >= p_array->max_elements) {                                                                     \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (!name##_ensure(p_array, p_array->count + 1)) {                                                                 \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    p_array->data[p_array->count++] = p_element;                                                                       \
     return true;                                                                                                       \
   }                                                                                                                    \
                                                                                                                        \
-  bool name##_append_n(name* p_array, const type* p_elements, const size_type p_elements_count) {                      \
-    /* check in full width: count + n can overflow size_type and the grow target would truncate */                     \
-    if ((size_t)p_array->count + (size_t)p_elements_count > (size_t)size_type_max) {                                   \
+  bool name##_append_n(name* p_array, const type* p_elements, const size_t p_elements_count) {                         \
+    if (p_elements_count == 0) {                                                                                       \
+      return true;                                                                                                     \
+    }                                                                                                                  \
+    if (p_elements == NULL || p_elements_count > p_array->max_elements - p_array->count) {                             \
       return false;                                                                                                    \
     }                                                                                                                  \
-    if (p_array->capacity < p_array->count + p_elements_count) {                                                       \
-      const size_t new_capacity = array_grow_capacity(p_array->capacity, p_elements_count, size_type_max);             \
-      if (!name##_grow(p_array, (size_type)new_capacity)) {                                                            \
-        return false;                                                                                                  \
-      }                                                                                                                \
+    if (!name##_ensure(p_array, p_array->count + p_elements_count)) {                                                  \
+      return false;                                                                                                    \
     }                                                                                                                  \
-    memcpy(p_array->data + p_array->count, p_elements, sizeof(type) * (size_t)p_elements_count);                       \
+    memcpy(p_array->data + p_array->count, p_elements, sizeof(type) * p_elements_count);                               \
     p_array->count += p_elements_count;                                                                                \
     return true;                                                                                                       \
   }                                                                                                                    \
                                                                                                                        \
-  bool name##_remove(name* p_array, const size_type p_first, const size_type p_last) {                                 \
-    if (p_first >= p_array->count || p_last >= p_array->count || p_last < p_first) {                                   \
+  bool name##_remove(name* p_array, const size_t p_first, const size_t p_last) {                                       \
+    if (p_first > p_last || p_last > p_array->count) {                                                                 \
       return false;                                                                                                    \
     }                                                                                                                  \
-    for (size_type i = p_first; i < p_last + 1; ++i) {                                                                 \
-      deinit_type(&p_array->data[i], p_array->alloc);                                                                  \
+    for (size_t i = p_first; i < p_last; ++i) {                                                                        \
+      deinit(&p_array->data[i], p_array->userdata);                                                                    \
     }                                                                                                                  \
-    const size_type rmcount = p_last - p_first + 1;                                                                    \
-    const size_type diff = p_array->count - p_last - 1;                                                                \
-    memmove(p_array->data + p_first, p_array->data + p_last + 1, sizeof(type) * diff);                                 \
+    const size_t rmcount = p_last - p_first;                                                                           \
+    const size_t diff = p_array->count - p_last;                                                                       \
+    if (diff > 0) {                                                                                                    \
+      memmove(p_array->data + p_first, p_array->data + p_last, sizeof(type) * diff);                                   \
+    }                                                                                                                  \
     p_array->count -= rmcount;                                                                                         \
     return true;                                                                                                       \
   }                                                                                                                    \
@@ -115,13 +133,39 @@
       return false;                                                                                                    \
     }                                                                                                                  \
     p_array->count--;                                                                                                  \
+    deinit(&p_array->data[p_array->count], p_array->userdata);                                                         \
+    return true;                                                                                                       \
+  }                                                                                                                    \
+                                                                                                                       \
+  bool name##_insert(name* p_array, const size_t p_at, const type* p_elements, const size_t p_elements_count) {        \
+    if (p_at > p_array->count) {                                                                                       \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (p_elements_count == 0) {                                                                                       \
+      return true;                                                                                                     \
+    }                                                                                                                  \
+    if (p_elements == NULL || p_elements_count > p_array->max_elements - p_array->count) {                             \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (!name##_ensure(p_array, p_elements_count + p_array->count)) {                                                  \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (p_at != p_array->count) {                                                                                      \
+      memmove(p_array->data + p_at + p_elements_count,                                                                 \
+              p_array->data + p_at,                                                                                    \
+              sizeof(type) * (size_t)(p_array->count - p_at));                                                         \
+    }                                                                                                                  \
+    memcpy(p_array->data + p_at, p_elements, sizeof(type) * (size_t)p_elements_count);                                 \
+    p_array->count += p_elements_count;                                                                                \
     return true;                                                                                                       \
   }
 
-static inline size_t array_grow_capacity(size_t p_capacity, size_t p_min, size_t p_size_max) {
-  size_t calc_cap = p_capacity < 8 ? 8 : p_capacity * 2;
-  calc_cap = calc_cap <= p_capacity + p_min ? calc_cap + p_min + 8 : calc_cap;
-  return calc_cap <= p_size_max ? calc_cap : p_size_max;
+static inline size_t array_calc_grow_capacity(size_t p_capacity, size_t p_needed, size_t p_max_elements) {
+  if (p_needed > p_max_elements) {
+    return 0;
+  }
+  size_t doubled = p_capacity < 8 ? 8 : (p_capacity > p_max_elements / 2 ? p_max_elements : p_capacity * 2);
+  return doubled >= p_needed ? doubled : p_needed;
 }
 
-#endif // OK_ARRAY_HPP
+#endif // OK_ARRAY_H

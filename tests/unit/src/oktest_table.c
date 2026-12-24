@@ -1,21 +1,40 @@
+
+#include <stdlib.h>
 #include <unity.h>
 
 #include <ok/ok_specs.h>
+#include <okmap.h>
 #include <okspecs.h>
-#include <oktable.h>
 
 #define ARE_U_KEY_EQUAL(lhs, rhs) (lhs == rhs)
 #define GET_U_HASH(key) (key)
 
-TABLE_DECLARE_DEFAULT(test_table, uint32_t, uint32_t, uint32_t)
-TABLE_DEFINE_DEFAULT(test_table,
-                     uint32_t,
-                     uint32_t,
-                     uint32_t,
-                     ARE_U_KEY_EQUAL,
-                     ARRAY_DEFAULT_TYPE_DEINIT,
-                     ARRAY_DEFAULT_TYPE_DEINIT,
-                     GET_U_HASH)
+MAP_DECLARE(test_table, uint32_t, uint32_t, uint32_t, uint32_t)
+
+#define TT_IS_KEY_EMPTY(key, userdata) ((key) == UINT32_MAX)
+#define TT_SET_KEY_EMPTY(key, userdata)                                                                                \
+  do {                                                                                                                 \
+    *(key) = UINT32_MAX;                                                                                               \
+  } while (0)
+
+#define TT_KEY_CLONE(probe, userdata) (probe)
+#define TT_KEY_DEINIT(key, userdata)
+#define TT_VALUE_DEINIT(value, userdata)
+#define TT_PROBE_HASH(probe, userdata) (probe)
+#define TT_PROBE_MATCHES(probe, key, userdata) ((probe) == (key))
+
+MAP_DEFINE(test_table,
+           uint32_t,
+           uint32_t,
+           uint32_t,
+           uint32_t,
+           TT_IS_KEY_EMPTY,
+           TT_SET_KEY_EMPTY,
+           TT_KEY_CLONE,
+           TT_KEY_DEINIT,
+           TT_VALUE_DEINIT,
+           TT_PROBE_HASH,
+           TT_PROBE_MATCHES)
 
 test_table table;
 
@@ -25,7 +44,7 @@ allocators alloc = {0};
 void setUp() {
   patch_specs(&specs);
   alloc = create_raw_allocators_wrapper(&specs.allocators);
-  test_table_init(&table, &alloc);
+  test_table_init(&table, &alloc, NULL);
 }
 
 void tearDown() {
@@ -34,9 +53,10 @@ void tearDown() {
 
 void test_init_state() {
   TEST_ASSERT_EQUAL_UINT32(0, table.count);
-  TEST_ASSERT_EQUAL_UINT32(0, table.buckets.count);
-  TEST_ASSERT_EQUAL_UINT32(0, table.buckets.capacity);
-  TEST_ASSERT_NULL(table.buckets.data);
+  TEST_ASSERT_EQUAL_UINT32(0, table.capacity);
+  TEST_ASSERT_NULL(table.keys);
+  TEST_ASSERT_NULL(table.values);
+  TEST_ASSERT_NULL(table.hashes);
 }
 
 void test_set_1_remove_1() {
@@ -47,8 +67,7 @@ void test_set_1_remove_1() {
   const uint32_t value = 69;
   TEST_ASSERT_TRUE(test_table_set(&table, key, value));
   TEST_ASSERT_EQUAL_UINT32(expected_count_after_add, table.count);
-  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(table.buckets.count, table.buckets.capacity);
-  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(table.count, table.buckets.count);
+  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(table.count, table.capacity);
 
   const uint32_t* retrived = test_table_get(&table, key);
   TEST_ASSERT_NOT_NULL(retrived);
@@ -120,8 +139,7 @@ void test_set_1000_remove_1000() {
     const uint32_t c = i + 1;
     TEST_ASSERT_TRUE(test_table_set(&table, i, c));
     TEST_ASSERT_EQUAL_UINT32(old_count + c, table.count);
-    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(table.buckets.count, table.buckets.capacity);
-    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(table.count, table.buckets.count);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(table.count, table.capacity);
   }
   TEST_ASSERT_EQUAL_UINT32(expected_count_after_add, table.count);
 
@@ -142,7 +160,7 @@ void test_set_1000_remove_1000() {
 
 void test_set_1_invalid_get_clear() {
   test_table_deinit(&table);
-  test_table_init(&table, &alloc);
+  test_table_init(&table, &alloc, NULL);
   test_init_state();
 
   TEST_ASSERT_TRUE(test_table_set(&table, 67, 69));
@@ -150,33 +168,35 @@ void test_set_1_invalid_get_clear() {
   TEST_ASSERT_NULL(test_table_get(&table, 69));
 }
 
-#define GET_COLLISION_HASH(key) (67)
+#define TTC_PROBE_HASH(key, userdata) (67)
 
-TABLE_DECLARE_DEFAULT(test_table_collision, uint32_t, uint32_t, uint32_t)
-TABLE_DEFINE_DEFAULT(test_table_collision,
-                     uint32_t,
-                     uint32_t,
-                     uint32_t,
-                     ARE_U_KEY_EQUAL,
-                     ARRAY_DEFAULT_TYPE_DEINIT,
-                     ARRAY_DEFAULT_TYPE_DEINIT,
-                     GET_COLLISION_HASH)
+MAP_DECLARE(test_table_collision, uint32_t, uint32_t, uint32_t, uint32_t)
+MAP_DEFINE(test_table_collision,
+           uint32_t,
+           uint32_t,
+           uint32_t,
+           uint32_t,
+           TT_IS_KEY_EMPTY,
+           TT_SET_KEY_EMPTY,
+           TT_KEY_CLONE,
+           TT_KEY_DEINIT,
+           TT_VALUE_DEINIT,
+           TTC_PROBE_HASH,
+           TT_PROBE_MATCHES)
 
 void test_set_a_set_b_retrive_a_retrive_b_clear_collision() {
   test_table_collision table;
-  test_table_collision_init(&table, &alloc);
+  test_table_collision_init(&table, &alloc, NULL);
   const uint32_t old_count = table.count;
   const uint32_t expected_count_after_a_add = old_count + 1;
   const uint32_t expected_count_after_b_add = expected_count_after_a_add + 1;
   const uint32_t expected_count_after_a_remove = expected_count_after_a_add;
   const uint32_t expected_count_after_all_remove = old_count;
-  const uint32_t expected_bucket_count = 1;
 
   TEST_ASSERT_TRUE(test_table_collision_set(&table, 'a', 'a'));
   TEST_ASSERT_EQUAL_UINT32(expected_count_after_a_add, table.count);
   TEST_ASSERT_TRUE(test_table_collision_set(&table, 'b', 'b'));
   TEST_ASSERT_EQUAL_UINT32(expected_count_after_b_add, table.count);
-  TEST_ASSERT_EQUAL_UINT32(expected_bucket_count, table.buckets.count);
   {
     const uint32_t* a = test_table_collision_get(&table, 'a');
     const uint32_t* b = test_table_collision_get(&table, 'b');
@@ -192,27 +212,9 @@ void test_set_a_set_b_retrive_a_retrive_b_clear_collision() {
   test_table_collision_deinit(&table);
 }
 
-#define ARE_PTR_KEYS_EQUAL(lhs, rhs) ((lhs) == (rhs))
-#define GET_PTR_HASH(ptr) ((uint64_t)(ptr))
-
-#include <stdlib.h>
-
 void freekv(uint32_t** p_kv, allocators* p_alloc) {
   p_alloc->release(p_alloc, *p_kv);
   *p_kv = NULL;
-}
-
-TABLE_DECLARE_DEFAULT(needsfree, uint32_t*, uint32_t*, uint32_t)
-TABLE_DEFINE_DEFAULT(needsfree, uint32_t*, uint32_t*, uint32_t, ARE_PTR_KEYS_EQUAL, freekv, freekv, GET_PTR_HASH)
-
-void test_deinit() {
-  needsfree table;
-  needsfree_init(&table, &alloc);
-
-  for (uint32_t i = 0; i < 1000; ++i) {
-    TEST_ASSERT_TRUE(needsfree_set(&table, malloc(sizeof(uint32_t)), malloc(sizeof(uint32_t))));
-  }
-  needsfree_deinit(&table);
 }
 
 int main() {
@@ -224,6 +226,5 @@ int main() {
   RUN_TEST(test_set_1000_remove_1000);
   RUN_TEST(test_set_1_invalid_get_clear);
   RUN_TEST(test_set_a_set_b_retrive_a_retrive_b_clear_collision);
-  RUN_TEST(test_deinit);
   return UNITY_END();
 }

@@ -134,6 +134,6 @@ static inline int64_t payload_to_int(uint64_t p_payload) {
 
 void value_debug_print(value p_value);
 
-ARRAY_DECLARE(value_array, value, uint32_t)
+ARRAY_DECLARE(value_array, value)
 
 #endif // OK_VALUE_H

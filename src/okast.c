@@ -64,10 +64,12 @@ void ast_node_deinit(ast_node* p_node) {
 }
 
 bool ast_node_print(const ast_node* p_node) {
+  (void)p_node;
   return false;
 }
 
 string ast_node_asprint(const ast_node* p_node) {
+  (void)p_node;
   return create_static_string(NULL, 0);
 }
 
@@ -83,10 +85,12 @@ void ast_expression_deinit(ast_expression* p_expression) {
 }
 
 bool ast_expression_print(const ast_expression* p_expression) {
+  (void)p_expression;
   return false;
 }
 
 string ast_expression_asprint(const ast_expression* p_expression) {
+  (void)p_expression;
   return create_static_string(NULL, 0);
 }
 
@@ -102,15 +106,17 @@ void ast_statement_deinit(ast_statement* p_statement) {
 }
 
 bool ast_statement_print(const ast_statement* p_statement) {
+  (void)p_statement;
   return false;
 }
 
 string ast_statement_asprint(const ast_statement* p_statement) {
+  (void)p_statement;
   return create_static_string(NULL, 0);
 }
 
 string ast_binding_modifiers_asprint(ast_binding_modifiers_t p_modifiers) {
-  if (p_modifiers == BINDING_NONE != 0) {
+  if (p_modifiers == BINDING_NONE) {
     return create_static_string("", 0);
   }
   if ((p_modifiers & BINDING_MUT) != 0) {
@@ -206,15 +212,15 @@ void statements_list_deinit_element(ast_statement** p_elem, allocators* p_alloc)
   *p_elem = NULL;
 }
 
-ARRAY_DEFINE_DEFAULT(ast_statements_list, ast_statement*, statements_list_deinit_element)
+ARRAY_DEFINE(ast_statements_list, ast_statement*, statements_list_deinit_element)
 
 void ast_root_init(ast_root* p_root, token p_token, ast_specs* p_specs) {
   ast_statement_init(&p_root->statement, AST_ROOT, p_token, p_specs);
-  ast_statements_list_init(&p_root->statements, p_specs->p_alloc);
+  ast_statements_list_init(&p_root->statements, p_specs->p_alloc, p_specs->p_alloc);
 }
 
 void ast_root_deinit(ast_root* p_root) {
-  ast_statements_list_deinit(&p_root->statements, p_root->statement.node.alloc);
+  ast_statements_list_deinit(&p_root->statements);
   ast_statement_deinit(&p_root->statement);
 }
 
@@ -400,6 +406,7 @@ void ast_null_expression_deinit(ast_null_expression* p_null) {
 }
 
 bool ast_null_expression_print(const ast_null_expression* p_null) {
+  (void)p_null;
   return printf("null") > 0;
 }
 
@@ -568,7 +575,7 @@ static void bindings_list_deinit_element(ast_binding** p_elem, allocators* p_all
   *p_elem = NULL;
 }
 
-ARRAY_DEFINE_DEFAULT(ast_bindings_list, ast_binding*, bindings_list_deinit_element)
+ARRAY_DEFINE(ast_bindings_list, ast_binding*, bindings_list_deinit_element)
 #undef BINDINGS_LIST_DEINIT
 
 static string ast_bindings_list_asprint(const ast_bindings_list* p_list, const ok_string_view p_delem) {
@@ -610,7 +617,7 @@ void ast_function_expression_init(ast_function_expression* p_function,
 
 void ast_function_expression_deinit(ast_function_expression* p_function) {
   ast_dispatch_deinit((ast_node*)p_function->body);
-  ast_bindings_list_deinit(&p_function->parameters, p_function->expression.node.alloc);
+  ast_bindings_list_deinit(&p_function->parameters);
   allocators* alloc = p_function->expression.node.alloc;
   alloc->release(alloc, p_function->body);
   p_function->body = NULL;
@@ -645,7 +652,7 @@ void expressions_list_deinit_element(ast_expression** p_elem, allocators* p_aloc
   *p_elem = NULL;
 }
 
-ARRAY_DEFINE_DEFAULT(ast_expressions_list, ast_expression*, expressions_list_deinit_element)
+ARRAY_DEFINE(ast_expressions_list, ast_expression*, expressions_list_deinit_element)
 #undef EXPRESSIONS_LIST_DEINIT
 
 string ast_expressions_list_asprint(const ast_expressions_list* p_list, const ok_string_view p_delem) {
@@ -686,7 +693,7 @@ void ast_call_expression_init(ast_call_expression* p_call,
 }
 
 void ast_call_expression_deinit(ast_call_expression* p_call) {
-  ast_expressions_list_deinit(&p_call->arguments, p_call->expression.node.alloc);
+  ast_expressions_list_deinit(&p_call->arguments);
   ast_dispatch_deinit((ast_node*)p_call->callable);
   allocators* alloc = p_call->expression.node.alloc;
   alloc->release(alloc, p_call->callable);
@@ -724,10 +731,12 @@ void ast_eof_statement_deinit(ast_eof_statement* p_eof) {
 }
 
 bool ast_eof_statement_print(const ast_eof_statement* p_eof) {
+  (void)p_eof;
   return true;
 }
 
 string ast_eof_statement_asprint(const ast_eof_statement* p_eof) {
+  (void)p_eof;
   return create_static_string("", 0);
 }
 
@@ -740,10 +749,12 @@ void ast_empty_statement_deinit(ast_empty_statement* p_empty) {
 }
 
 bool ast_empty_statement_print(const ast_empty_statement* p_empty) {
+  (void)p_empty;
   return true;
 }
 
 string ast_empty_statement_asprint(const ast_empty_statement* p_empty) {
+  (void)p_empty;
   return create_static_string("", 0);
 }
 
@@ -802,11 +813,11 @@ string ast_print_statement_asprint(const ast_print_statement* p_print) {
 
 void ast_compound_statement_init(ast_compound_statement* p_compound, token p_token, ast_specs* p_specs) {
   ast_statement_init(&p_compound->statement, AST_COMPOUND_STATEMENT, p_token, p_specs);
-  ast_statements_list_init(&p_compound->statements, p_specs->p_alloc);
+  ast_statements_list_init(&p_compound->statements, p_specs->p_alloc, p_specs->p_alloc);
 }
 
 void ast_compound_statement_deinit(ast_compound_statement* p_compound) {
-  ast_statements_list_deinit(&p_compound->statements, p_compound->statement.node.alloc);
+  ast_statements_list_deinit(&p_compound->statements);
   ast_statement_deinit(&p_compound->statement);
 }
 
@@ -1122,7 +1133,7 @@ void ast_function_declaration_init(ast_function_declaration* p_fu,
 void ast_function_declaration_deinit(ast_function_declaration* p_fu) {
   allocators* alloc = p_fu->declaration.statement.node.alloc;
   ast_dispatch_deinit((ast_node*)p_fu->body);
-  ast_bindings_list_deinit(&p_fu->parameters, alloc);
+  ast_bindings_list_deinit(&p_fu->parameters);
   ast_dispatch_deinit((ast_node*)p_fu->binding);
   alloc->release(alloc, p_fu->body);
   alloc->release(alloc, p_fu->binding);

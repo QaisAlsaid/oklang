@@ -68,7 +68,7 @@ typedef struct {
   bool is_local;
 } upvalue_descriptor;
 
-ARRAY_DECLARE(upvalue_descriptor_array, upvalue_descriptor, uint16_t)
+ARRAY_DECLARE(upvalue_descriptor_array, upvalue_descriptor)
 
 typedef struct {
   object object;
@@ -96,7 +96,7 @@ value* object_upvalue_get_value(object_upvalue* p_upvalue, value* p_frame_window
 
 object_upvalue* create_object_upvalue(uint32_t p_location, object_specs* p_specs);
 
-ARRAY_DECLARE_DEFAULT(upvalue_array, object_upvalue*)
+ARRAY_DECLARE(upvalue_array, object_upvalue*)
 typedef struct {
   object object;
   object_function* function;

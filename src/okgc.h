@@ -9,7 +9,7 @@
 
 #ifdef OK_GC_EXPOSE
 #include "okarray.h"
-ARRAY_DECLARE_DEFAULT(grays, object*)
+ARRAY_DECLARE(grays, object*)
 struct gc {
   size_t allocated_bytes;
   size_t next;

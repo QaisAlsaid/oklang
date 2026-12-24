@@ -7,6 +7,7 @@
 #include "okdef.h"
 #include "okgc.h"
 #include "okobject.h"
+#include "okstring.h"
 #include "okutils.h"
 #include "okvalue.h"
 
@@ -22,30 +23,43 @@ typedef struct {
   variable_declaration_flags_t flags;
 } variable_declaration;
 
-#define ARE_KEYS_EQUAL(lhs, rhs)                                                                                       \
-  (string_get_length(&lhs.string) == string_get_length(&rhs.string) &&                                                 \
-   strncmp(lhs.string.chars, rhs.string.chars, string_get_length(&lhs.string)) == 0)
-#define GET_HASH(key) (key.hash)
+#define SR_IS_KEY_EMPTY(key, userdata) ((key).chars == NULL)
+#define SR_SET_KEY_EMPTY(key, userdata)                                                                                \
+  do {                                                                                                                 \
+    (key)->chars = NULL;                                                                                               \
+    (key)->info = 0;                                                                                                   \
+  } while (0)
+#define SR_KEY_CLONE(probe, userdata) (create_string_from_string_view(probe, ((allocators*)userdata)))
+#define SR_KEY_DEINIT(key, userdata) (string_deinit(key, ((allocators*)userdata)))
+#define SR_VALUE_DEINIT(value, userdata)
+#define SR_PROBE_HASH(probe, userdata) (default_hash_str(probe))
+#define SR_PROBE_MATCHES(probe, key, userdata)                                                                         \
+  (ok_string_view_get_length(&(probe)) == string_get_length(&(key)) &&                                                 \
+   memcmp((key).chars, (probe).chars, ok_string_view_get_length(&(probe))) == 0)
 
-TABLE_DEFINE_DEFAULT(scope_registers,
-                     hashed_string,
-                     uint16_t,
-                     hash_t,
-                     ARE_KEYS_EQUAL,
-                     hashed_string_deinit,
-                     ARRAY_DEFAULT_TYPE_DEINIT,
-                     GET_HASH)
+MAP_DEFINE(scope_registers,
+           string,
+           uint16_t,
+           ok_string_view,
+           hash_t,
+           SR_IS_KEY_EMPTY,
+           SR_SET_KEY_EMPTY,
+           SR_KEY_CLONE,
+           SR_KEY_DEINIT,
+           SR_VALUE_DEINIT,
+           SR_PROBE_HASH,
+           SR_PROBE_MATCHES)
 
 static void register_allocator_init(register_allocator* p_regalloc, allocators* p_alloc) {
   p_regalloc->registers_count = 0;
   p_regalloc->local_top = 0;
   p_regalloc->temp_top = 0;
   p_regalloc->alloc = p_alloc;
-  registers_init(&p_regalloc->registers, p_alloc);
+  registers_init(&p_regalloc->registers, p_alloc, NULL);
 }
 
 static void register_allocator_deinit(register_allocator* p_regalloc) {
-  registers_deinit(&p_regalloc->registers, p_regalloc->alloc);
+  registers_deinit(&p_regalloc->registers);
   register_allocator_init(p_regalloc, p_regalloc->alloc);
 }
 
@@ -90,9 +104,9 @@ static void register_allocator_rollback_local(register_allocator* p_regalloc) {
   p_regalloc->registers.count = p_regalloc->temp_top = --p_regalloc->local_top;
 }
 
-static void register_allocator_rollback_temp(register_allocator* p_regalloc) {
-  p_regalloc->registers.count = --p_regalloc->temp_top;
-}
+// static void register_allocator_rollback_temp(register_allocator* p_regalloc) {
+//   p_regalloc->registers.count = --p_regalloc->temp_top;
+// }
 
 static void register_allocator_reset_temps(register_allocator* p_regalloc, uint32_t p_checkpoint) {
   p_regalloc->temp_top = p_checkpoint;
@@ -106,15 +120,16 @@ static void register_allocator_reset_locals(register_allocator* p_regalloc, uint
 }
 
 static void scope_init(scope* p_scope, uint32_t p_checkpoint, allocators* p_alloc) {
-  scope_registers_init(&p_scope->registers_table, p_alloc);
-  uint16_array_init(&p_scope->registers, p_alloc);
+  scope_registers_init(&p_scope->registers_table, p_alloc, p_alloc);
+  uint16_array_init(&p_scope->registers, p_alloc, NULL);
   p_scope->registers_checkpoint = p_checkpoint;
   p_scope->captures_any = false;
 }
 
 static void scope_deinit(scope* p_scope, allocators* p_alloc) {
+  (void)p_alloc;
   scope_registers_deinit(&p_scope->registers_table);
-  uint16_array_deinit(&p_scope->registers, p_alloc);
+  uint16_array_deinit(&p_scope->registers);
   p_scope->registers_checkpoint = 0;
 }
 
@@ -122,13 +137,13 @@ static void loop_context_init(loop_context* p_context, allocators* p_alloc) {
   p_context->break_target = 0;
   p_context->continue_target = 0;
   p_context->continue_forward = false;
-  uint16_array_init(&p_context->continues, p_alloc);
-  uint16_array_init(&p_context->breaks, p_alloc);
+  uint16_array_init(&p_context->continues, p_alloc, NULL);
+  uint16_array_init(&p_context->breaks, p_alloc, NULL);
 }
 
 static void loop_context_deinit(loop_context* p_context, allocators* p_alloc) {
-  uint16_array_deinit(&p_context->continues, p_alloc);
-  uint16_array_deinit(&p_context->breaks, p_alloc);
+  uint16_array_deinit(&p_context->continues);
+  uint16_array_deinit(&p_context->breaks);
   loop_context_init(p_context, p_alloc);
 }
 
@@ -142,28 +157,29 @@ static void compile_context_init(compile_context* p_context,
                                  function_type p_type,
                                  allocators* p_alloc) {
   register_allocator_init(&p_context->register_allocator, p_alloc);
-  upvalues_init(&p_context->upvalues, p_alloc);
-  scopes_init(&p_context->scopes, p_alloc);
-  loop_stack_init(&p_context->loop_stack, p_alloc);
+  upvalues_init(&p_context->upvalues, p_alloc, NULL);
+  scopes_init(&p_context->scopes, p_alloc, p_alloc);
+  loop_stack_init(&p_context->loop_stack, p_alloc, p_alloc);
   p_context->function.function = p_obj_function;
   p_context->function.type = p_type;
 }
 
 static void compile_context_deinit(compile_context* p_context, allocators* p_alloc) {
-  loop_stack_deinit(&p_context->loop_stack, p_alloc);
-  scopes_deinit(&p_context->scopes, p_alloc);
-  upvalues_deinit(&p_context->upvalues, p_alloc);
+  (void)p_alloc;
+  loop_stack_deinit(&p_context->loop_stack);
+  scopes_deinit(&p_context->scopes);
+  upvalues_deinit(&p_context->upvalues);
   register_allocator_deinit(&p_context->register_allocator);
   p_context->function.function = NULL;
   p_context->function.type = FUNCTION_NONE;
 }
 
-ARRAY_DEFINE_DEFAULT(registers, _register, ARRAY_DEFAULT_TYPE_DEINIT)
-ARRAY_DEFINE_DEFAULT(upvalues, upvalue, ARRAY_DEFAULT_TYPE_DEINIT)
-ARRAY_DEFINE_DEFAULT(scopes, scope, scope_deinit)
-ARRAY_DEFINE_DEFAULT(compile_contexts, compile_context, compile_context_deinit)
-ARRAY_DEFINE_DEFAULT(uint16_array, uint16_t, ARRAY_DEFAULT_TYPE_DEINIT)
-ARRAY_DEFINE_DEFAULT(loop_stack, loop_context, loop_context_deinit)
+ARRAY_DEFINE(registers, _register, ARRAY_DEFAULT_TYPE_DEINIT)
+ARRAY_DEFINE(upvalues, upvalue, ARRAY_DEFAULT_TYPE_DEINIT)
+ARRAY_DEFINE(scopes, scope, scope_deinit)
+ARRAY_DEFINE(compile_contexts, compile_context, compile_context_deinit)
+ARRAY_DEFINE(uint16_array, uint16_t, ARRAY_DEFAULT_TYPE_DEINIT)
+ARRAY_DEFINE(loop_stack, loop_context, loop_context_deinit)
 
 static void error_at_noted(compiler* p_compiler,
                            const ast_node* p_author,
@@ -293,15 +309,9 @@ static _register add_local(compiler* p_compiler, const variable_declaration p_de
       ((p_declration.flags & VARIABLE_DECLARATION_FLAGS_MUTABLE) != 0 ? REGISTER_FLAG_MUTABLE : REGISTER_FLAG_NONE);
   _register reg = {0, flags, REGISTER_OK};
   allocators* alloc = p_compiler->alloc;
-  hashed_string hs = create_hashed_string_hash(p_declration.identifier, alloc);
-  if (hs.string.chars == NULL) {
-    report_oom(p_compiler, p_author);
-    reg.errors = REGISTER_ALLOCATION_FAILED;
-    return reg;
-  }
   compile_context* ctx = current_context(p_compiler);
   scope* scp = current_scope(p_compiler);
-  uint16_t* resolved = scope_registers_get(&scp->registers_table, hs);
+  uint16_t* resolved = scope_registers_get(&scp->registers_table, p_declration.identifier);
   if (resolved == NULL) {
     register_allocator_allocate_local(&ctx->register_allocator, &reg);
     if (reg.errors != REGISTER_OK) {
@@ -313,12 +323,10 @@ static _register add_local(compiler* p_compiler, const variable_declaration p_de
             ok_create_string_view("too many local variables in function.", OK_STRING_VIEW_CALCULATE_LENGTH, true),
             ok_create_string_view_from_string(note));
         string_deinit(&note, alloc);
-        hashed_string_deinit(&hs, alloc);
         reg.errors = REGISTER_OVERFLOW;
         return reg;
       } else if (reg.errors == REGISTER_ALLOCATION_FAILED) {
         report_oom(p_compiler, p_author);
-        hashed_string_deinit(&hs, alloc);
         return reg;
       }
     }
@@ -328,14 +336,12 @@ static _register add_local(compiler* p_compiler, const variable_declaration p_de
 
     if (!uint16_array_append(&scp->registers, reg.index)) {
       report_oom(p_compiler, p_author);
-      hashed_string_deinit(&hs, alloc);
       register_allocator_rollback_local(&ctx->register_allocator);
       return reg;
     }
-    if (!scope_registers_set(&scp->registers_table, hs, reg.index)) {
+    if (!scope_registers_set(&scp->registers_table, p_declration.identifier, reg.index)) {
       report_oom(p_compiler, p_author);
-      hashed_string_deinit(&hs, alloc);
-      uint16_array_remove(&scp->registers, scp->registers.count - 1, scp->registers.count - 1);
+      uint16_array_pop(&scp->registers);
       register_allocator_rollback_local(&ctx->register_allocator);
       return reg;
     }
@@ -346,7 +352,6 @@ static _register add_local(compiler* p_compiler, const variable_declaration p_de
   error_at(p_compiler, p_author, ok_create_string_view_from_string(message));
   string_deinit(&message, alloc);
   string_deinit(&name, alloc);
-  hashed_string_deinit(&hs, alloc);
   reg.errors = REGISTER_REDEFINED_LOCAL;
   return reg;
 }
@@ -443,7 +448,7 @@ void compiler_init(compiler* p_compiler, compiler_specs p_specs) {
   p_compiler->panic = false;
   p_compiler->alloc = p_specs.alloc;
   p_compiler->globals_store = p_specs.globals_store;
-  compile_contexts_init(&p_compiler->contexts, p_compiler->alloc);
+  compile_contexts_init(&p_compiler->contexts, p_compiler->alloc, p_compiler->alloc);
 }
 
 void compiler_deinit(compiler* p_compiler) {
@@ -452,7 +457,7 @@ void compiler_deinit(compiler* p_compiler) {
   p_compiler->globals_store = NULL;
   p_compiler->had_error = false;
   p_compiler->panic = false;
-  compile_contexts_deinit(&p_compiler->contexts, p_compiler->alloc);
+  compile_contexts_deinit(&p_compiler->contexts);
 }
 
 compile_result compiler_compile(compiler* p_compiler, compile_specs p_specs) {
@@ -460,7 +465,8 @@ compile_result compiler_compile(compiler* p_compiler, compile_specs p_specs) {
   result.function = NULL;
   result.status = COMPILE_ERROR;
   p_compiler->source = p_specs.source;
-  variable_declaration decl = {.identifier = "", .flags = VARIABLE_DECLRATION_FLAGS_NONE};
+  variable_declaration decl = {.identifier = ok_create_string_view("", 0, true),
+                               .flags = VARIABLE_DECLRATION_FLAGS_NONE};
   if (!begin_context(p_compiler,
                      ok_create_string_view("<main>", OK_STRING_VIEW_CALCULATE_LENGTH, true),
                      FUNCTION_SCRIPT,
@@ -645,7 +651,7 @@ static bool compile_expression(compiler* p_compiler,
 static bool materialize_value(compiler* p_compiler, _register p_dest, location p_value, ast_node* p_author) {
   opcode op;
   opcode op_long;
-  switch (p_value.kind) {
+  switch (p_value.flags) {
   case LOCATION_KIND_REGISTER:
     op = OP_MOVE;
     op_long = OP_MOVE_LONG;
@@ -686,54 +692,55 @@ static bool write_local(compiler* p_compiler, _register p_local, expression_resu
 }
 
 static bool materialize_into(compiler* p_compiler, location* p_location, _register p_dest, ast_node* p_author) {
-  if (p_location->kind == LOCATION_KIND_REGISTER && p_location->index == p_dest.index) {
+  if (p_location->flags == LOCATION_KIND_REGISTER && p_location->index == p_dest.index) {
     return true;
   }
   if (!materialize_value(p_compiler, p_dest, *p_location, p_author)) {
     return false;
   }
   p_location->index = p_dest.index;
-  p_location->kind = LOCATION_KIND_REGISTER;
-  p_location->error = LOCATION_OK;
+  p_location->flags = LOCATION_KIND_REGISTER;
+  p_location->errors = LOCATION_OK;
   return true;
 }
 
 static bool
 materialize_into_if_not_register(compiler* p_compiler, location* p_location, _register p_dest, ast_node* p_author) {
-  if (p_location->kind == LOCATION_KIND_REGISTER) {
+  if (p_location->flags == LOCATION_KIND_REGISTER) {
     return true;
   }
   if (!materialize_value(p_compiler, p_dest, *p_location, p_author)) {
     return false;
   }
   p_location->index = p_dest.index;
-  p_location->kind = LOCATION_KIND_REGISTER;
-  p_location->error = LOCATION_OK;
+  p_location->flags = LOCATION_KIND_REGISTER;
+  p_location->errors = LOCATION_OK;
   return true;
 }
 
-static bool materialize_if_not_register(compiler* p_compiler, location* p_location, ast_node* p_author) {
-  if (p_location->kind == LOCATION_KIND_REGISTER) {
-    return true;
-  }
-  _register temp;
-  if (!register_allocator_allocate_temp(&current_context(p_compiler)->register_allocator, &temp)) {
-    report_oom(p_compiler, p_author);
-    return false;
-  }
-  if (!materialize_value(p_compiler, temp, *p_location, p_author)) {
-    return false;
-  }
-  p_location->index = temp.index;
-  p_location->kind = LOCATION_KIND_REGISTER;
-  p_location->error = LOCATION_OK;
-  return true;
-}
+// static bool materialize_if_not_register(compiler* p_compiler, location* p_location, ast_node* p_author) {
+//   if (p_location->flags == LOCATION_KIND_REGISTER) {
+//     return true;
+//   }
+//   _register temp;
+//   if (!register_allocator_allocate_temp(&current_context(p_compiler)->register_allocator, &temp)) {
+//     report_oom(p_compiler, p_author);
+//     return false;
+//   }
+//   if (!materialize_value(p_compiler, temp, *p_location, p_author)) {
+//     return false;
+//   }
+//   p_location->index = temp.index;
+//   p_location->flags = LOCATION_KIND_REGISTER;
+//   p_location->errors = LOCATION_OK;
+//   return true;
+// }
+//
 
 static bool materialize_into_if_not_common(
     compiler* p_compiler, bool* p_is_constant, location* p_location, _register p_dest, ast_node* p_author) {
   *p_is_constant = false;
-  switch (p_location->kind) {
+  switch (p_location->flags) {
   case LOCATION_KIND_CONSTANT:
     *p_is_constant = true;
     break;
@@ -744,8 +751,8 @@ static bool materialize_into_if_not_common(
       return false;
     }
     p_location->index = p_dest.index;
-    p_location->kind = LOCATION_KIND_REGISTER;
-    p_location->error = LOCATION_OK;
+    p_location->flags = LOCATION_KIND_REGISTER;
+    p_location->errors = LOCATION_OK;
     break;
   }
   }
@@ -755,7 +762,7 @@ static bool materialize_into_if_not_common(
 static bool
 materialize_if_not_common(compiler* p_compiler, bool* p_is_constant, location* p_location, ast_node* p_author) {
   *p_is_constant = false;
-  switch (p_location->kind) {
+  switch (p_location->flags) {
   case LOCATION_KIND_CONSTANT:
     *p_is_constant = true;
     break;
@@ -771,8 +778,8 @@ materialize_if_not_common(compiler* p_compiler, bool* p_is_constant, location* p
       return false;
     }
     p_location->index = temp.index;
-    p_location->kind = LOCATION_KIND_REGISTER;
-    p_location->error = LOCATION_OK;
+    p_location->flags = LOCATION_KIND_REGISTER;
+    p_location->errors = LOCATION_OK;
     break;
   }
   }
@@ -829,7 +836,6 @@ static bool write_upvalue(compiler* p_compiler, upvalue p_upvalue, expression_re
 
 static global add_global(compiler* p_compiler, variable_declaration p_declaration, ast_node* p_author) {
   allocators* alloc = p_compiler->alloc;
-  chunk* chunk = current_chunk(p_compiler);
   global index = globals_store_add(p_compiler->globals_store,
                                    p_declaration.identifier,
                                    (p_declaration.flags & VARIABLE_DECLARATION_FLAGS_MUTABLE) != 0);
@@ -853,7 +859,7 @@ static bool define_local(compiler* p_compiler, location p_local, expression_resu
   compile_context* ctx = current_context(p_compiler);
   _register* local = &ctx->register_allocator.registers.data[p_local.index];
   local->flags &= ~REGISTER_FLAG_UNINITIALIZED;
-  if (p_value.value.kind == LOCATION_KIND_REGISTER && p_value.value.index == local->index) {
+  if (p_value.value.flags == LOCATION_KIND_REGISTER && p_value.value.index == local->index) {
     return true;
   }
   return write_local(p_compiler, *local, p_value, p_author);
@@ -863,12 +869,12 @@ static bool define_global(compiler* p_compiler, location p_global, expression_re
   return write_global(p_compiler, (global){p_global.index, GLOBAL_FLAG_NONE, GLOBAL_OK}, p_value, p_author);
 }
 
-static _register* resolve_local(compile_context* p_context, hashed_string* p_identifier, scope** p_owning) {
+static _register* resolve_local(compile_context* p_context, ok_string_view p_identifier, scope** p_owning) {
   uint16_t* sindex = NULL;
   uint32_t depth = p_context->scopes.count;
   while (sindex == NULL && depth != 0) {
     scope* scp = &p_context->scopes.data[--depth];
-    sindex = scope_registers_get(&scp->registers_table, *p_identifier);
+    sindex = scope_registers_get(&scp->registers_table, p_identifier);
     // TODO: report that we skipped if we couldn't resolve other local with same name.
     if (sindex != NULL &&
         (p_context->register_allocator.registers.data[*sindex].flags & REGISTER_FLAG_UNINITIALIZED) != 0) {
@@ -893,15 +899,15 @@ static location declare_variable(compiler* p_compiler, const variable_declaratio
 }
 
 static bool define_variable(compiler* p_compiler, location p_variable, expression_result p_value, ast_node* p_author) {
-  if (p_variable.kind == LOCATION_KIND_REGISTER) {
+  if (p_variable.flags == LOCATION_KIND_REGISTER) {
     return define_local(p_compiler, p_variable, p_value, p_author);
   }
-  ASSERT(p_variable.kind == LOCATION_KIND_GLOBAL);
+  ASSERT(p_variable.flags == LOCATION_KIND_GLOBAL);
   return define_global(p_compiler, p_variable, p_value, p_author);
 }
 
 static bool register_for_location(compiler* p_compiler, location p_location, _register* p_dest) {
-  if (p_location.kind == LOCATION_KIND_REGISTER) {
+  if (p_location.flags == LOCATION_KIND_REGISTER) {
     *p_dest = (_register){p_location.index, REGISTER_FLAG_NONE, REGISTER_OK};
     return true;
   }
@@ -920,7 +926,7 @@ static bool compile_let_declration(compiler* p_compiler, ast_let_declaration* p_
       .identifier = name,
       .flags = variable_declaration_flags_from_modifiers(p_let->declaration.modifiers, p_let->binding->modifiers)};
   location variable = declare_variable(p_compiler, vardecl, (ast_node*)p_let);
-  if (variable.error != LOCATION_OK) {
+  if (variable.errors != LOCATION_OK) {
     return false;
   }
   expression_result value;
@@ -941,7 +947,7 @@ static bool compile_function_declaration(compiler* p_compiler, ast_function_decl
       .identifier = name,
       .flags = variable_declaration_flags_from_modifiers(p_fu->declaration.modifiers, p_fu->binding->modifiers)};
   location variable = declare_variable(p_compiler, vardecl, (ast_node*)p_fu);
-  if (variable.error != LOCATION_OK) {
+  if (variable.errors != LOCATION_OK) {
     return false;
   }
   expression_result value;
@@ -982,7 +988,6 @@ store_global(compiler* p_compiler, location p_global_location, expression_result
 
 static bool
 store_local(compiler* p_compiler, location p_local_location, expression_result p_value, ast_node* p_author) {
-  allocators* alloc = p_compiler->alloc;
   _register local = current_context(p_compiler)->register_allocator.registers.data[p_local_location.index];
   if ((local.flags & REGISTER_FLAG_MUTABLE) == 0) {
     error_at_noted(p_compiler,
@@ -1006,7 +1011,7 @@ static upvalue add_upvalue(compiler* p_compiler, compile_context* p_ctx, upvalue
     }
   }
   if (p_ctx->upvalues.count >= UPVALUES_MAX) {
-    p_upvalue.error = UPVALUE_OVERFLOW;
+    p_upvalue.errors = UPVALUE_OVERFLOW;
     string note = asprint(alloc, "limit is: %d.", UPVALUES_MAX);
     error_at_noted(
         p_compiler,
@@ -1027,18 +1032,18 @@ static upvalue add_upvalue(compiler* p_compiler, compile_context* p_ctx, upvalue
 }
 
 static upvalue
-resolve_upvalue(compiler* p_compiler, uint32_t p_context_index, hashed_string p_identifier, ast_node* p_author) {
+resolve_upvalue(compiler* p_compiler, uint32_t p_context_index, ok_string_view p_identifier, ast_node* p_author) {
   const uint32_t contexts = p_compiler->contexts.count;
   upvalue u = {0, UPVALUE_FLAG_LOCAL, UPVALUE_OK};
   if (contexts < p_context_index + 2) {
-    u.error = UPVALUE_UNDEFINED;
+    u.errors = UPVALUE_UNDEFINED;
     return u;
   }
 
   compile_context* current = &p_compiler->contexts.data[contexts - p_context_index - 1];
   compile_context* up = &p_compiler->contexts.data[contexts - p_context_index - 2];
   scope* scp;
-  _register* local_reg = resolve_local(up, &p_identifier, &scp);
+  _register* local_reg = resolve_local(up, p_identifier, &scp);
   if (local_reg != NULL) {
     local_reg->flags |= REGISTER_FLAG_CAPTURED;
     u.index = local_reg->index;
@@ -1051,7 +1056,7 @@ resolve_upvalue(compiler* p_compiler, uint32_t p_context_index, hashed_string p_
     return add_upvalue(p_compiler, current, u, p_author);
   }
   u = resolve_upvalue(p_compiler, p_context_index + 1, p_identifier, p_author);
-  if (u.error != UPVALUE_UNDEFINED) {
+  if (u.errors != UPVALUE_UNDEFINED) {
     u.flags = (u.flags & UPVALUE_FLAG_MUTABLE) != 0 ? UPVALUE_FLAG_MUTABLE | UPVALUE_FLAG_UP : UPVALUE_FLAG_UP;
     return add_upvalue(p_compiler, current, u, p_author);
   }
@@ -1075,31 +1080,21 @@ static bool store_upvalue(compiler* p_compiler, location p_upvalue, expression_r
 static location resolve_variable(compiler* p_compiler, const ok_string_view p_identifier, ast_node* p_author) {
   allocators* alloc = p_compiler->alloc;
   location invalid = {0, LOCATION_KIND_INVALID, LOCATION_INVALID};
-  hashed_string hs = create_hashed_string_hash(p_identifier, alloc);
-
-  if (hs.string.chars == NULL) {
-    report_oom(p_compiler, p_author);
-    return invalid;
-  }
-
   {
     scope* scp;
-    _register* local = resolve_local(current_context(p_compiler), &hs, &scp);
+    _register* local = resolve_local(current_context(p_compiler), p_identifier, &scp);
 
     if (local != NULL) {
-      hashed_string_deinit(&hs, alloc);
       return (location){local->index, LOCATION_KIND_REGISTER, LOCATION_OK};
     }
   }
 
   {
-    upvalue up = resolve_upvalue(p_compiler, 0, hs, p_author);
-    if (up.error == UPVALUE_OK) {
-      hashed_string_deinit(&hs, alloc);
+    upvalue up = resolve_upvalue(p_compiler, 0, p_identifier, p_author);
+    if (up.errors == UPVALUE_OK) {
       return (location){up.index, LOCATION_KIND_UPVALUE, LOCATION_OK};
     }
-    if (up.error != UPVALUE_UNDEFINED) {
-      hashed_string_deinit(&hs, alloc);
+    if (up.errors != UPVALUE_UNDEFINED) {
       return invalid;
     }
   }
@@ -1108,7 +1103,6 @@ static location resolve_variable(compiler* p_compiler, const ok_string_view p_id
     // TODO make globals store accept direct hs
     const global glob = globals_store_get(p_compiler->globals_store, p_identifier);
     if (IS_GLOBAL_VALID(glob)) {
-      hashed_string_deinit(&hs, alloc);
       return (location){glob.index, LOCATION_KIND_GLOBAL, LOCATION_OK};
     }
   }
@@ -1116,7 +1110,6 @@ static location resolve_variable(compiler* p_compiler, const ok_string_view p_id
       asprint(alloc, "undefined variable: %.*s", ok_string_view_get_length(&p_identifier), p_identifier.chars);
   error_at(p_compiler, p_author, ok_create_string_view_from_string(message));
   string_deinit(&message, alloc);
-  hashed_string_deinit(&hs, alloc);
   return invalid;
 }
 
@@ -1125,21 +1118,21 @@ static lvalue resolve_lvalue(compiler* p_compiler, ast_expression* p_lvalue_expr
   case AST_IDENTIFIER_EXPRESSION: {
     ast_identifier_expression* ident = (ast_identifier_expression*)p_lvalue_expr;
     location var = resolve_variable(p_compiler, ast_identifier_expression_get_value(ident), (ast_node*)p_lvalue_expr);
-    if (var.error != LOCATION_OK) {
-      return (lvalue){LVALUE_INVALID};
+    if (var.errors != LOCATION_OK) {
+      return (lvalue){.kind = LVALUE_INVALID};
     }
-    return (lvalue){LVALUE_VARIABLE, var};
+    return (lvalue){LVALUE_VARIABLE, {var}};
   }
   default:
     error_at(p_compiler,
              (ast_node*)p_lvalue_expr,
              ok_create_string_view("invalid lvalue.", OK_CSTRING_VIEW_CALCULATE_LENGTH, true));
   }
-  return (lvalue){LVALUE_INVALID};
+  return (lvalue){.kind = LVALUE_INVALID};
 }
 
 static bool store_variable(compiler* p_compiler, location p_variable, expression_result p_value, ast_node* p_author) {
-  switch (p_variable.kind) {
+  switch (p_variable.flags) {
   case LOCATION_KIND_REGISTER:
     return store_local(p_compiler, p_variable, p_value, p_author);
   case LOCATION_KIND_UPVALUE:
@@ -1155,7 +1148,7 @@ static bool store_variable(compiler* p_compiler, location p_variable, expression
 static bool store_lvalue(compiler* p_compiler, lvalue p_lvalue, expression_result p_value, ast_node* p_author) {
   switch (p_lvalue.kind) {
   case LVALUE_VARIABLE:
-    return store_variable(p_compiler, p_lvalue.variable, p_value, p_author);
+    return store_variable(p_compiler, p_lvalue.loc.variable, p_value, p_author);
   case LVALUE_INVALID:
     ASSERT_MSG(false, "invalid lvalue.");
     return false;
@@ -1170,6 +1163,7 @@ static bool compile_identifier(compiler* p_compiler,
                                _register p_dest,
                                uint32_t p_requested_count,
                                expression_result* p_out) {
+  (void)p_dest;
   ASSERT_MSG(p_requested_count <= 1, "invalid requested count to compile_identifier.");
   if (p_requested_count == 0) {
     return true;
@@ -1177,17 +1171,19 @@ static bool compile_identifier(compiler* p_compiler,
 
   ok_string_view ident_str = ast_identifier_expression_get_value(p_identifier);
   location loc = resolve_variable(p_compiler, ident_str, (ast_node*)p_identifier);
-  if (loc.error != LOCATION_OK) {
+  if (loc.errors != LOCATION_OK) {
     return false;
   }
   p_out->type = EXPRESSION_VALUE | EXPRESSION_LVALUE;
-  p_out->lvalue = (lvalue){LVALUE_VARIABLE, loc};
+  p_out->lvalue = (lvalue){LVALUE_VARIABLE, {loc}};
   p_out->value = loc;
   p_out->count = 1;
   return true;
 }
 
 bool compile_eof_statement(compiler* p_compiler, ast_eof_statement* p_eof) {
+  (void)p_compiler;
+  (void)p_eof;
   return true;
 }
 
@@ -1241,7 +1237,6 @@ static bool emit_incomplete_jump(compiler* p_compiler, opcode p_op, uint32_t* p_
 }
 
 static bool emit_loop(compiler* p_compiler, const uint32_t p_loop_start, ast_node* p_author) {
-  allocators* alloc = p_compiler->alloc;
   chunk* chunk = current_chunk(p_compiler);
   const uint32_t loop_length = (chunk->code.count + 1) - p_loop_start;
   if (loop_length > JUMP_MAX) {
@@ -1341,7 +1336,7 @@ static bool patch_jump_if_set(compiler* p_compiler,
   const opcode op = op_of(words[0]);
   const bool p = p_of(words[0]);
   const uint16_t B = B_of(joined);
-  const uint16_t C = C_of(joined);
+  // const uint16_t C = C_of(joined);
   const bool Q = Q_of(joined);
   word2 patched = encode_OPPABCQ(op, p, jmp, B, p_target.index, Q);
   words[0] = (word)(patched & UINT64_C(0xffffffff));
@@ -1362,7 +1357,7 @@ bool compile_if_statement(compiler* p_compiler, ast_if_statement* p_if) {
   if (!materialize_into_if_not_register(p_compiler, &condition.value, condition_register, (ast_node*)p_if)) {
     return false;
   }
-  condition_register.error = REGISTER_OK;
+  condition_register.errors = REGISTER_OK;
   condition_register.index = condition.value.index;
   condition_register.flags = REGISTER_FLAG_NONE; // for all that it matters this is a temp
 
@@ -1439,7 +1434,7 @@ bool compile_while_statement(compiler* p_compiler, ast_while_statement* p_while)
     return false;
   }
 
-  condition_reg.error = REGISTER_OK;
+  condition_reg.errors = REGISTER_OK;
   condition_reg.index = condition.value.index;
   condition_reg.flags = REGISTER_FLAG_NONE;
 
@@ -1508,7 +1503,7 @@ bool compile_for_statement(compiler* p_compiler, ast_for_statement* p_for) {
       goto fail;
     }
 
-    condition_reg.error = REGISTER_OK;
+    condition_reg.errors = REGISTER_OK;
     condition_reg.index = condition.value.index;
     condition_reg.flags = REGISTER_FLAG_NONE;
 
@@ -1619,6 +1614,7 @@ static bool compile_number_expression(compiler* p_compiler,
                                       _register p_dest,
                                       uint32_t p_requested_count,
                                       expression_result* p_out) {
+  (void)p_dest;
   ASSERT(p_requested_count <= 1);
   if (p_requested_count == 0) {
     return true;
@@ -1640,7 +1636,7 @@ static bool compile_number_expression(compiler* p_compiler,
 
   p_out->type = EXPRESSION_VALUE;
   p_out->value = (location){con.index, LOCATION_KIND_CONSTANT, LOCATION_OK};
-  p_out->lvalue = (lvalue){LVALUE_INVALID, (location){0, LOCATION_KIND_INVALID, LOCATION_OK}};
+  p_out->lvalue = (lvalue){.kind = LVALUE_INVALID};
   p_out->count = 1;
   return true;
 }
@@ -1650,6 +1646,7 @@ static bool compile_string_expression(compiler* p_compiler,
                                       _register p_dest,
                                       uint32_t p_requested_count,
                                       expression_result* p_out) {
+  (void)p_dest;
   ASSERT(p_requested_count <= 1);
   if (p_requested_count == 0) {
     return true;
@@ -1677,7 +1674,7 @@ static bool compile_string_expression(compiler* p_compiler,
 
   p_out->type = EXPRESSION_VALUE;
   p_out->value = (location){con.index, LOCATION_KIND_CONSTANT, LOCATION_OK};
-  p_out->lvalue = (lvalue){LVALUE_INVALID, (location){0, LOCATION_KIND_INVALID, LOCATION_OK}};
+  p_out->lvalue = (lvalue){.kind = LVALUE_INVALID};
   p_out->count = 1;
   gc_guard_down(alloc->gc);
   return true;
@@ -1729,7 +1726,7 @@ static bool compile_prefix_unary_expression(compiler* p_compiler,
 
   p_out->type = EXPRESSION_VALUE;
   p_out->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
-  p_out->lvalue = (lvalue){LVALUE_VARIABLE, (location){0, LOCATION_KIND_INVALID, LOCATION_OK}};
+  p_out->lvalue = (lvalue){LVALUE_VARIABLE, {(location){0, LOCATION_KIND_INVALID, LOCATION_OK}}};
   p_out->count = 1;
   return true;
 }
@@ -1740,7 +1737,6 @@ static bool compile_logical_operator(compiler* p_compiler,
                                      expression_result* p_result) {
   expression_result lhs;
   expression_result rhs;
-  register_allocator* regalloc = &current_context(p_compiler)->register_allocator;
 
   if (!compile_expression(p_compiler, p_logical->left, p_dest, 1, &lhs)) {
     return false;
@@ -1765,7 +1761,7 @@ static bool compile_logical_operator(compiler* p_compiler,
 
   p_result->type = EXPRESSION_VALUE;
   p_result->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
-  p_result->lvalue = (lvalue){LVALUE_INVALID};
+  p_result->lvalue = (lvalue){.kind = LVALUE_INVALID};
   p_result->count = 1;
   return patch_jump_if_set(p_compiler, false, jmp, current_chunk(p_compiler)->code.count, p_dest, (ast_node*)p_logical);
 }
@@ -1973,7 +1969,8 @@ static bool compile_binary_value_operator(compiler* p_compiler,
   }
   p_result->type = EXPRESSION_VALUE;
   p_result->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
-  p_result->lvalue = (lvalue){LVALUE_INVALID};
+  p_result->lvalue = (lvalue){.kind = LVALUE_INVALID};
+
   p_result->count = 1;
   return result;
 }
@@ -2060,8 +2057,6 @@ bool compile_call_expression(compiler* p_compiler,
                              expression_result* p_out) {
   CRASH_MSG(p_requested_count <= 1, "unimplemented multi-result.");
 
-  allocators* alloc = p_compiler->alloc;
-  register_allocator* regalloc = &current_context(p_compiler)->register_allocator;
   expression_result callable;
   if (!compile_expression(p_compiler, p_call->callable, p_dest, 1, &callable)) {
     return false;
@@ -2091,7 +2086,7 @@ bool compile_call_expression(compiler* p_compiler,
     }
   }
   p_out->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
-  p_out->lvalue = (lvalue){LVALUE_INVALID};
+  p_out->lvalue = (lvalue){.kind = LVALUE_INVALID};
   p_out->count = 1;
   p_out->type = EXPRESSION_VALUE;
   return true;
@@ -2102,6 +2097,11 @@ static bool compile_postfix_unary_expression(compiler* p_compiler,
                                              _register p_dest,
                                              uint32_t p_requested_count,
                                              expression_result* p_out) {
+  (void)p_compiler;
+  (void)p_expression;
+  (void)p_dest;
+  (void)p_requested_count;
+  (void)p_out;
   CRASH_MSG(false, "unimplemented postfix expression.");
   return false;
 }
@@ -2124,7 +2124,7 @@ static bool compile_boolean_expression(compiler* p_compiler,
   }
   p_out->count = 1;
   p_out->type = EXPRESSION_VALUE;
-  p_out->lvalue = (lvalue){LVALUE_INVALID};
+  p_out->lvalue = (lvalue){.kind = LVALUE_INVALID};
   p_out->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
   return true;
 }
@@ -2144,7 +2144,7 @@ static bool compile_null_expression(compiler* p_compiler,
   }
   p_out->count = p_requested_count;
   p_out->type = EXPRESSION_VALUE;
-  p_out->lvalue = (lvalue){LVALUE_INVALID};
+  p_out->lvalue = (lvalue){.kind = LVALUE_INVALID};
   p_out->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
   return true;
 }
@@ -2205,7 +2205,7 @@ static bool compile_function_impl(compiler* p_compiler,
   if (!define_variable(
           p_compiler,
           loc,
-          (expression_result){EXPRESSION_LVALUE | EXPRESSION_VALUE, loc, (lvalue){LVALUE_VARIABLE, loc}, 1},
+          (expression_result){EXPRESSION_LVALUE | EXPRESSION_VALUE, loc, (lvalue){LVALUE_VARIABLE, {loc}}, 1},
           p_author)) {
     end_scope(p_compiler, p_author);
     end_context(p_compiler);
@@ -2228,7 +2228,7 @@ static bool compile_function_impl(compiler* p_compiler,
     if (!define_variable(
             p_compiler,
             loc,
-            (expression_result){EXPRESSION_LVALUE | EXPRESSION_VALUE, loc, (lvalue){LVALUE_VARIABLE, loc}, 1},
+            (expression_result){EXPRESSION_LVALUE | EXPRESSION_VALUE, loc, (lvalue){LVALUE_VARIABLE, {loc}}, 1},
             (ast_node*)binding)) {
       end_scope(p_compiler, p_author);
       end_context(p_compiler);
@@ -2298,7 +2298,7 @@ static bool compile_function_impl(compiler* p_compiler,
     }
   }
   p_out->type = EXPRESSION_VALUE;
-  p_out->lvalue = (lvalue){LVALUE_INVALID};
+  p_out->lvalue = (lvalue){.kind = LVALUE_INVALID};
   p_out->count = 1;
   p_out->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
   return true;
