@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -181,7 +182,7 @@ perform_negate(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t p_d
   if (IS_VALUE_NUMBER(on)) {
     on ^= SIGN_BIT; // ultra fast
   } else if (IS_VALUE_INT(on)) {
-    on = INT_AS_VALUE(-VALUE_AS_INT(on));
+    on ^= INT_PAYLOAD_SIGN; // INT_AS_VALUE(-VALUE_AS_INT(on));
   } else if (IS_VALUE_OBJECT(on)) {
     goto invalid;
     // TODO
@@ -195,6 +196,83 @@ perform_negate(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t p_d
   }
   }
   p_reg->array.data[base + p_dest] = on;
+  interpret_result res;
+  res.status = RUNTIME_OK;
+  return res;
+}
+
+// TODO: pls pls these 2 functions look horrible
+
+static interpret_result
+perform_index_get(vm* p_vm, register_file* p_reg, call_frame* p_frame, uint16_t p_dest, value p_on, value p_index) {
+  const uint32_t base = p_frame->registers_base;
+  if (IS_VALUE_ARRAY(p_on)) {
+    object_array* arr = VALUE_AS_ARRAY(p_on);
+    if (IS_VALUE_NUMBER(p_index)) {
+      const double n = VALUE_AS_NUMBER(p_index);
+      if (isfinite(n) && trunc(n) == n) {
+        const int64_t ni = (uint64_t)n;
+        if ((size_t)ni < arr->array.count && ni >= 0) {
+          p_reg->array.data[base + p_dest] = arr->array.data[ni];
+        } else {
+          runtime_error(p_vm, "index out of range.");
+          goto invalid;
+        }
+      } else {
+        goto invalid_index;
+      }
+    } else {
+    invalid_index:
+      runtime_error(p_vm, "invalid index type, must be a whole number.");
+      goto invalid;
+    }
+  } else {
+    runtime_error(p_vm, "type is not subscriptable.");
+  invalid: {
+    interpret_result res;
+    res.status = RUNTIME_ERROR;
+    res.top_level_return = NULL_AS_VALUE();
+    return res;
+  }
+  }
+  interpret_result res;
+  res.status = RUNTIME_OK;
+  return res;
+}
+
+static interpret_result
+perform_index_set(vm* p_vm, register_file* p_reg, call_frame* p_frame, value p_on, value p_index, value p_value) {
+  (void)p_reg;
+  (void)p_frame;
+  if (IS_VALUE_ARRAY(p_on)) {
+    object_array* arr = VALUE_AS_ARRAY(p_on);
+    if (IS_VALUE_NUMBER(p_index)) {
+      const double n = VALUE_AS_NUMBER(p_index);
+      if (isfinite(n) && trunc(n) == n) {
+        const int64_t ni = (uint64_t)n;
+        if ((size_t)ni < arr->array.count && ni >= 0) {
+          arr->array.data[ni] = p_value;
+        } else {
+          runtime_error(p_vm, "index out of range.");
+          goto invalid;
+        }
+      } else {
+        goto invalid_index;
+      }
+    } else {
+    invalid_index:
+      runtime_error(p_vm, "invalid index type, must be a whole number.");
+      goto invalid;
+    }
+  } else {
+    runtime_error(p_vm, "type does not support subscript assignment.");
+  invalid: {
+    interpret_result res;
+    res.status = RUNTIME_ERROR;
+    res.top_level_return = NULL_AS_VALUE();
+    return res;
+  }
+  }
   interpret_result res;
   res.status = RUNTIME_OK;
   return res;
@@ -1107,6 +1185,84 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
       }
       break;
     }
+    case OP_INDEX_SET: {
+      const bool p = p_of(instruction);
+      const uint8_t a = a_of(instruction);
+      const uint8_t b = b_of(instruction);
+      const uint8_t c = c_of(instruction);
+      interpret_result result =
+          perform_index_set(p_vm, reg, frame, REG_AT(a), resolve_operand(frame, reg, b, p), REG_AT(c));
+      if (result.status != RUNTIME_OK) {
+        return result;
+      }
+      break;
+    }
+    case OP_INDEX_SET_LONG: {
+      const word2 words = JOIN_WORD(instruction);
+      const bool p = p_of(words);
+      const uint8_t a = a_of(words);
+      const uint8_t b = b_of(words);
+      const uint8_t c = c_of(words);
+      const bool q = q_of(words);
+      interpret_result result = perform_index_set(
+          p_vm, reg, frame, REG_AT(a), resolve_operand(frame, reg, b, p), resolve_operand(frame, reg, c, q));
+      if (result.status != RUNTIME_OK) {
+        return result;
+      }
+      break;
+    }
+    case OP_INDEX_GET: {
+      const bool p = p_of(instruction);
+      const uint8_t a = a_of(instruction);
+      const uint8_t b = b_of(instruction);
+      const uint8_t c = c_of(instruction);
+      interpret_result result = perform_index_get(p_vm, reg, frame, a, REG_AT(b), resolve_operand(frame, reg, c, p));
+      if (result.status != RUNTIME_OK) {
+        return result;
+      }
+      break;
+    }
+    case OP_INDEX_GET_LONG: {
+      const word2 words = JOIN_WORD(instruction);
+      const bool p = p_of(words);
+      const uint16_t A = A_of(words);
+      const uint16_t B = B_of(words);
+      const uint16_t C = C_of(words);
+      interpret_result result = perform_index_get(p_vm, reg, frame, A, REG_AT(B), resolve_operand(frame, reg, C, p));
+      if (result.status != RUNTIME_OK) {
+        return result;
+      }
+      break;
+    }
+    case OP_ARRAY_NEW: {
+      const uint8_t a = a_of(instruction);
+      const uint8_t b = b_of(instruction);
+      const uint8_t c = c_of(instruction);
+      object_specs s = {.alloc = p_vm->alloc, .store = p_vm->objects_store};
+      object_array* arr = create_object_array(reg->array.data + frame->registers_base + b, c, &s);
+      if (arr == NULL) {
+        runtime_error(p_vm, "out of memory: can't allocate array.");
+        interpret_result result = {RUNTIME_ERROR, NULL_AS_VALUE()};
+        return result;
+      }
+      REG_AT(a) = OBJECT_AS_VALUE(arr);
+      break;
+    }
+    case OP_ARRAY_NEW_LONG: {
+      const word2 words = JOIN_WORD(instruction);
+      const uint16_t A = A_of(words);
+      const uint16_t B = B_of(words);
+      const uint16_t C = C_of(words);
+      object_specs s = {.alloc = p_vm->alloc, .store = p_vm->objects_store};
+      object_array* arr = create_object_array(reg->array.data + frame->registers_base + B, C, &s);
+      if (arr == NULL) {
+        runtime_error(p_vm, "out of memory: can't allocate array.");
+        interpret_result result = {RUNTIME_ERROR, NULL_AS_VALUE()};
+        return result;
+      }
+      REG_AT(A) = OBJECT_AS_VALUE(arr);
+      break;
+    }
     case OP_NOT: {
       const bool p = p_of(instruction);
       const uint16_t ap = aprime_of(instruction);
@@ -1163,7 +1319,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_ADD_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);
@@ -1188,7 +1344,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_SUBTRACT_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);
@@ -1213,7 +1369,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_MULTIPLY_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);
@@ -1238,7 +1394,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_DIVIDE_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);
@@ -1263,7 +1419,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_EQUALS_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);
@@ -1288,7 +1444,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_NOT_EQUAL_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);
@@ -1313,7 +1469,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_GREATER_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);
@@ -1338,7 +1494,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_LESS_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);
@@ -1363,7 +1519,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_GREATER_EQUAL_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);
@@ -1388,7 +1544,7 @@ interpret_result run_until(vm* p_vm, uint32_t p_call_depth) {
     case OP_LESS_EQUAL_LONG: {
       const word2 words = JOIN_WORD(instruction);
       const bool p = p_of(instruction);
-      const bool q = Q_of(words);
+      const bool q = q_of(words);
       const uint16_t A = A_of(words);
       const uint16_t B = B_of(words);
       const uint16_t C = C_of(words);

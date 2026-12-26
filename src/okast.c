@@ -30,9 +30,9 @@
   /*X(AST_ACCESS_EXPRESSION, ast_access_expression)*/                                                                  \
   /*X(AST_THIS_EXPRESSION, ast_this_expression)*/                                                                      \
   /*X(AST_SUPER_EXPRESSION, ast_super_expression)*/                                                                    \
-  /*X(AST_NODE, ast_array_expression)*/                                                                                \
+  X(AST_ARRAY_EXPRESSION, ast_array_expression)                                                                        \
   /*X(AST_MAP_EXPRESSION, ast_map_expression)*/                                                                        \
-  /*X(AST_SUBSCRIPT_EXPRESSION, ast_subscript_expression)*/                                                            \
+  X(AST_SUBSCRIPT_EXPRESSION, ast_subscript_expression)                                                                \
   X(AST_FUNCTION_EXPRESSION, ast_function_expression)                                                                  \
   X(AST_EMPTY_STATEMENT, ast_empty_statement)                                                                          \
   X(AST_EXPRESSION_STATEMENT, ast_expression_statement)                                                                \
@@ -719,6 +719,76 @@ string ast_call_expression_asprint(const ast_call_expression* p_call) {
   string ret = asprint(p_call->expression.node.alloc, "%s(%s)", callable_str.chars, args_str.chars);
   string_deinit(&callable_str, alloc);
   string_deinit(&args_str, alloc);
+  return ret;
+}
+
+void ast_array_expression_init(ast_array_expression* p_array,
+                               const token p_token,
+                               ast_expressions_list p_elements,
+                               ast_specs* p_specs) {
+  ast_expression_init(&p_array->expression, AST_ARRAY_EXPRESSION, p_token, p_specs);
+  p_array->elements = p_elements;
+}
+
+void ast_array_expression_deinit(ast_array_expression* p_array) {
+  ast_expressions_list_deinit(&p_array->elements);
+  ast_expression_deinit(&p_array->expression);
+}
+
+bool ast_array_expression_print(const ast_array_expression* p_array) {
+  bool status = printf("(") > 0;
+  for (uint32_t i = 0; i < p_array->elements.count; ++i) {
+    status &= ast_dispatch_print((ast_node*)p_array->elements.data[i]);
+  }
+  status &= printf(")") > 0;
+  return status;
+}
+
+string ast_array_expression_asprint(const ast_array_expression* p_array) {
+  allocators* alloc = p_array->expression.node.alloc;
+  string args_str = ast_expressions_list_asprint(&p_array->elements,
+                                                 ok_create_string_view(", ", OK_STRING_VIEW_CALCULATE_LENGTH, true));
+  string ret = asprint(p_array->expression.node.alloc, "[%s]", args_str.chars);
+  string_deinit(&args_str, alloc);
+  return ret;
+}
+
+void ast_subscript_expression_init(ast_subscript_expression* p_subscript,
+                                   const token p_token,
+                                   ast_expression* p_subscriptable,
+                                   ast_expression* p_index,
+                                   ast_specs* p_specs) {
+  ast_expression_init(&p_subscript->expression, AST_SUBSCRIPT_EXPRESSION, p_token, p_specs);
+  p_subscript->subscriptable = p_subscriptable;
+  p_subscript->index = p_index;
+}
+
+void ast_subscript_expression_deinit(ast_subscript_expression* p_subscript) {
+  ast_dispatch_deinit((ast_node*)p_subscript->subscriptable);
+  ast_dispatch_deinit((ast_node*)p_subscript->index);
+  allocators* alloc = p_subscript->expression.node.alloc;
+  alloc->release(alloc, p_subscript->subscriptable);
+  alloc->release(alloc, p_subscript->index);
+  p_subscript->subscriptable = NULL;
+  p_subscript->index = NULL;
+  ast_expression_deinit(&p_subscript->expression);
+}
+
+bool ast_subscript_expression_print(const ast_subscript_expression* p_subscript) {
+  bool status = ast_dispatch_print((ast_node*)p_subscript->subscriptable);
+  status &= printf("[") > 0;
+  status &= ast_dispatch_print((ast_node*)p_subscript->index);
+  status &= printf("]") > 0;
+  return status;
+}
+
+string ast_subscript_expression_asprint(const ast_subscript_expression* p_subscript) {
+  allocators* alloc = p_subscript->expression.node.alloc;
+  string subscriptable_str = ast_dispatch_asprint((ast_node*)p_subscript->subscriptable);
+  string index_str = ast_dispatch_asprint((ast_node*)p_subscript->index);
+  string ret = asprint(p_subscript->expression.node.alloc, "%s[%s]", subscriptable_str.chars, index_str.chars);
+  string_deinit(&subscriptable_str, alloc);
+  string_deinit(&index_str, alloc);
   return ret;
 }
 

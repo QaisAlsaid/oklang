@@ -1,0 +1,12 @@
+let mut store = 0;
+
+fu supply() {
+  store = store + 1;
+  return store;
+}
+
+let arr = [ supply(), supply(), supply() ];
+
+print(arr[0]); // expect: 1
+print(arr[1]); // expect: 2
+print(arr[2]); // expect: 3

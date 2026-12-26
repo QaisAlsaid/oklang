@@ -1,5 +1,5 @@
-#ifndef OK_CHUNK_HPP
-#define OK_CHUNK_HPP
+#ifndef OK_CHUNK_H
+#define OK_CHUNK_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -141,26 +141,32 @@ typedef enum {
   OP_LOAD_TRUE,          // w:    (A)             -> r[A] = true
   OP_LOAD_GLOBAL,        // w:    (a', b')        -> r[a'] = g[b']
   OP_LOAD_GLOBAL_LONG,   // 2w:   (A, B)          -> r[A] = g[B];
-  OP_STORE_GLOBAL,       // w:    (p, a', b')     -> g[a'] = p then k[b'] otherwise r[b']
-  OP_STORE_GLOBAL_LONG,  // 2w:   (p, A, B)       -> g[A] = p then k[B] otherwise r[B]
+  OP_STORE_GLOBAL,       // w:    (p, a', b')     -> g[a'] = p ? k[b'] : r[b']
+  OP_STORE_GLOBAL_LONG,  // 2w:   (p, A, B)       -> g[A] = p ? k[B] : r[B]
   OP_LOAD_UPVALUE,       // w:    (a', b')        -> r[a'] = u[b']
   OP_LOAD_UPVALUE_LONG,  // 2w:   (A, B)          -> r[A] = u[B];
-  OP_STORE_UPVALUE,      // w:    (p, a', b')     -> u[a'] = p then k[b'] otherwise r[b']
-  OP_STORE_UPVALUE_LONG, // 2w:   (p, A, B)       -> u[A] = p then k[B] otherwise r[B];
+  OP_STORE_UPVALUE,      // w:    (p, a', b')     -> u[a'] = p ? k[b'] : r[b']
+  OP_STORE_UPVALUE_LONG, // 2w:   (p, A, B)       -> u[A] = p ? k[B] : r[B];
   OP_CLOSE_UPVALUES,     // w:    (A)             -> close upvalues where index >= A
   OP_CALL,               // w:    (p, a, b, c)    -> r[a] ... r[a + c - 2] = r[a](r[a + 1] ... r[a + b]); { p == 1 ? argc = r[a + 1] ... r[top - 1] } { c == 0 => take all returned, else take c - 1 }
   OP_CALL_LONG,          // 2w:   (p, A, B, C)    -> r[A] ... r[A + C - 2] = r[A](r[A + 1] ... r[A + B - 1]); { same as narrow variant }
   OP_RETURN,             // w:    (a', b')        -> return r[a'] ... r[a' + b' - 1] { b' == 0 => return r[a'] ... r[top - 1] (passthrough) }
   OP_RETURN_LONG,        // 2w:   (A, B)          -> return r[A] ... r[A + B - 1]; { same as narrow variant }
-  OP_RETURN_1,           // w:    (p, A)          -> return p == true then null otherwise r[A]
+  OP_RETURN_1,           // w:    (p, A)          -> return p == true ? null : r[A]
   OP_CLOSURE,            // w:    (a', b')        -> r[a'] = closure(k[b'])
   OP_CLOSURE_LONG,       // 2w:   (A, B)          -> r[A] = closure(k[B])
-  OP_NOT,                // w:    (p, a', b')     -> r[a'] = p == 0 then !r[b'] otherwise !k[b'] 
-  OP_NOT_LONG,           // 2w:   (p, A, B)       -> r[A] = p == 0 then !r[B] otherwise !k[B]
-  OP_NEGATE,             // w:    (p, a', b')     -> r[a'] = p == 0 then -r[b'] otherwise -k[b']
-  OP_NEGATE_LONG,        // 2w:   (p, A, B)       -> r[A] = p == 0 then -r[B] otherwise -k[B]
-  OP_ADD,                // w:    (p, a, b, c)    -> r[a] = r[b] + p then k[c] otherwise r[c]
-  OP_ADD_LONG,           // 2w:   (p, A, B, C, q) -> r[A] = q then k[B] otherwise r[B] + p then k[C] otherwise r[C];
+  OP_INDEX_SET,          // w:    (p, a, b, c)    -> r[a][p ? k[b] : r[b]] = r[c]
+  OP_INDEX_SET_LONG,     // 2w:   (p, A, B, C, q) -> r[A][p ? k[B] : r[B]] = q ? k[C] : r[C]
+  OP_INDEX_GET,          // w:    (p, a, b, c)    -> r[a] = r[b][p ? k[c] : r[c]]
+  OP_INDEX_GET_LONG,     // 2w:   (p, A, B, C)    -> r[A] = r[B][p ? k[C] : r[C]]
+  OP_ARRAY_NEW,          // w:    (a, b, c)       -> r[a] = r[b] ... r[b + c - 1]
+  OP_ARRAY_NEW_LONG,     // 2w:   (A, B, C)       -> r[A] = r[B] ... r[B + C - 1]
+  OP_NOT,                // w:    (p, a', b')     -> r[a'] = p == 0 ? !r[b'] : !k[b'] 
+  OP_NOT_LONG,           // 2w:   (p, A, B)       -> r[A] = p == 0 ? !r[B] : !k[B]
+  OP_NEGATE,             // w:    (p, a', b')     -> r[a'] = p == 0 ? -r[b'] : -k[b']
+  OP_NEGATE_LONG,        // 2w:   (p, A, B)       -> r[A] = p == 0 ? -r[B] : -k[B]
+  OP_ADD,                // w:    (p, a, b, c)    -> r[a] = r[b] + p ? k[c] : r[c]
+  OP_ADD_LONG,           // 2w:   (p, A, B, C, q) -> r[A] = q ? k[B] : r[B] + p ? k[C] : r[C];
   OP_SUBTRACT,           // w:    (p, a, b, c)    -> r[a] = r[b] - (p ? k[c] : r[c])
   OP_SUBTRACT_LONG,      // 2w:   (p, A, B, C, q) -> r[A] = (q ? k[B] : r[B]) - (p ? k[C] : r[C]); ip += w
   OP_MULTIPLY,           // w:    (p, a, b, c)    -> r[a] = r[b] * (p ? k[c] : r[c])
@@ -319,7 +325,7 @@ static inline uint16_t C_of(const word2 p_word) {
   return (p_word & C_MASK) >> C_LOFFSET;
 }
 
-static inline uint16_t Q_of(const word2 p_word) {
+static inline uint16_t q_of(const word2 p_word) {
   return (p_word & Q_MASK) >> Q_LOFFSET;
 }
 
@@ -342,4 +348,4 @@ identifier chunk_add_identifier(chunk* p_chunk, const ok_string_view p_identifie
 constant chunk_add_constant(chunk* p_chunk, const value p_constant, const ok_line_info p_line_info);
 
 ok_line_info_repeated* chunk_find_line_info(const chunk* p_chunk, const uint32_t p_instruction_index);
-#endif // OK_CHUNK_HPP
+#endif // OK_CHUNK_H

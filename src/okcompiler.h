@@ -84,10 +84,16 @@ typedef enum {
   LVALUE_FIELD,
 } lvalue_kind;
 
+typedef struct subscript {
+  location base;
+  location index;
+} subscript;
+
 typedef struct {
   lvalue_kind kind;
   union {
     location variable;
+    subscript subscript;
   } loc;
 } lvalue;
 

@@ -1,0 +1,8 @@
+fu make() {
+  let a = [6, 7];
+  return fu() {
+    return a[0] * a[1];
+  };
+}
+let probe = make();
+print probe(); // expect: 42

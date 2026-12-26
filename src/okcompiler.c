@@ -227,6 +227,7 @@ static inline bool emit_word(compiler* p_compiler, word p_word, ast_node* p_auth
   return chunk_write_word(ck, p_word, p_author->token.line_info);
 }
 
+// TODO: any function that takes author should be a contract that it will report its errors as well!
 static inline bool emit_word2(compiler* p_compiler, word2 p_words, ast_node* p_author) {
   chunk* ck = current_chunk(p_compiler);
   return chunk_write_word2(ck, p_words, p_author->token.line_info);
@@ -412,6 +413,16 @@ static bool compile_call_expression(compiler* p_compiler,
                                     _register p_dest,
                                     uint32_t p_requested_count,
                                     expression_result* p_out);
+static bool compile_array_expression(compiler* p_compiler,
+                                     ast_array_expression* p_array,
+                                     _register p_dest,
+                                     uint32_t p_requested_count,
+                                     expression_result* p_out);
+static bool compile_subscript_expression(compiler* p_compiler,
+                                         ast_subscript_expression* p_subscript,
+                                         _register p_dest,
+                                         uint32_t p_requested_count,
+                                         expression_result* p_out);
 static bool compile_postfix_unary_expression(compiler* p_compiler,
                                              ast_postfix_unary_expression* p_postfix,
                                              _register p_dest,
@@ -625,6 +636,14 @@ static bool compile_expression(compiler* p_compiler,
   case AST_CALL_EXPRESSION:
     result = compile_call_expression(p_compiler, (ast_call_expression*)p_expression, p_dest, p_requested_count, p_out);
     break;
+  case AST_ARRAY_EXPRESSION:
+    result =
+        compile_array_expression(p_compiler, (ast_array_expression*)p_expression, p_dest, p_requested_count, p_out);
+    break;
+  case AST_SUBSCRIPT_EXPRESSION:
+    result = compile_subscript_expression(
+        p_compiler, (ast_subscript_expression*)p_expression, p_dest, p_requested_count, p_out);
+    break;
   case AST_ASSIGN_EXPRESSION:
     result =
         compile_assign_expression(p_compiler, (ast_assign_expression*)p_expression, p_dest, p_requested_count, p_out);
@@ -718,24 +737,23 @@ materialize_into_if_not_register(compiler* p_compiler, location* p_location, _re
   return true;
 }
 
-// static bool materialize_if_not_register(compiler* p_compiler, location* p_location, ast_node* p_author) {
-//   if (p_location->flags == LOCATION_KIND_REGISTER) {
-//     return true;
-//   }
-//   _register temp;
-//   if (!register_allocator_allocate_temp(&current_context(p_compiler)->register_allocator, &temp)) {
-//     report_oom(p_compiler, p_author);
-//     return false;
-//   }
-//   if (!materialize_value(p_compiler, temp, *p_location, p_author)) {
-//     return false;
-//   }
-//   p_location->index = temp.index;
-//   p_location->flags = LOCATION_KIND_REGISTER;
-//   p_location->errors = LOCATION_OK;
-//   return true;
-// }
-//
+static bool materialize_if_not_register(compiler* p_compiler, location* p_location, ast_node* p_author) {
+  if (p_location->flags == LOCATION_KIND_REGISTER) {
+    return true;
+  }
+  _register temp;
+  if (!register_allocator_allocate_temp(&current_context(p_compiler)->register_allocator, &temp)) {
+    report_oom(p_compiler, p_author);
+    return false;
+  }
+  if (!materialize_value(p_compiler, temp, *p_location, p_author)) {
+    return false;
+  }
+  p_location->index = temp.index;
+  p_location->flags = LOCATION_KIND_REGISTER;
+  p_location->errors = LOCATION_OK;
+  return true;
+}
 
 static bool materialize_into_if_not_common(
     compiler* p_compiler, bool* p_is_constant, location* p_location, _register p_dest, ast_node* p_author) {
@@ -1100,7 +1118,6 @@ static location resolve_variable(compiler* p_compiler, const ok_string_view p_id
   }
 
   {
-    // TODO make globals store accept direct hs
     const global glob = globals_store_get(p_compiler->globals_store, p_identifier);
     if (IS_GLOBAL_VALID(glob)) {
       return (location){glob.index, LOCATION_KIND_GLOBAL, LOCATION_OK};
@@ -1113,15 +1130,49 @@ static location resolve_variable(compiler* p_compiler, const ok_string_view p_id
   return invalid;
 }
 
+static subscript resolve_subscript(compiler* p_compiler, ast_subscript_expression* p_subscript) {
+  compile_context* context = current_context(p_compiler);
+  _register subscriptable, index;
+  if (!register_allocator_allocate_temp(&context->register_allocator, &subscriptable) ||
+      !register_allocator_allocate_temp(&context->register_allocator, &index)) {
+    report_oom(p_compiler, (ast_node*)p_subscript);
+    goto fail;
+  }
+  expression_result subscriptable_result, index_result;
+  if (!compile_expression(p_compiler, p_subscript->subscriptable, subscriptable, 1, &subscriptable_result)) {
+    goto fail;
+  }
+  if (!materialize_into(p_compiler, &subscriptable_result.value, subscriptable, (ast_node*)p_subscript)) {
+    goto fail;
+  }
+  if (!compile_expression(p_compiler, p_subscript->index, index, 1, &index_result)) {
+    goto fail;
+  }
+  // TODO: inertness based elision
+  if (!materialize_into(p_compiler, &index_result.value, index, (ast_node*)p_subscript)) {
+    goto fail;
+  }
+  return (subscript){subscriptable_result.value, index_result.value};
+fail:
+  return (subscript){.base.errors = LOCATION_INVALID};
+}
+
 static lvalue resolve_lvalue(compiler* p_compiler, ast_expression* p_lvalue_expr) {
   switch (p_lvalue_expr->node.node_type) {
   case AST_IDENTIFIER_EXPRESSION: {
     ast_identifier_expression* ident = (ast_identifier_expression*)p_lvalue_expr;
     location var = resolve_variable(p_compiler, ast_identifier_expression_get_value(ident), (ast_node*)p_lvalue_expr);
     if (var.errors != LOCATION_OK) {
-      return (lvalue){.kind = LVALUE_INVALID};
+      break;
     }
     return (lvalue){LVALUE_VARIABLE, {var}};
+  }
+  case AST_SUBSCRIPT_EXPRESSION: {
+    subscript sub = resolve_subscript(p_compiler, (ast_subscript_expression*)p_lvalue_expr);
+    if (sub.base.errors != LOCATION_OK) {
+      break;
+    }
+    return (lvalue){LVALUE_SUBSCRIPT, .loc.subscript = sub};
   }
   default:
     error_at(p_compiler,
@@ -1145,13 +1196,64 @@ static bool store_variable(compiler* p_compiler, location p_variable, expression
   return false;
 }
 
+static bool
+store_subscript(compiler* p_compiler, subscript p_subscript, expression_result p_value, ast_node* p_author) {
+  bool is_index_constant = false;
+  bool is_rhs_constant = false;
+
+  if (!materialize_if_not_register(p_compiler, &p_subscript.base, p_author)) {
+    return false;
+  }
+  if (!materialize_if_not_common(p_compiler, &is_index_constant, &p_subscript.index, p_author) ||
+      !materialize_if_not_common(p_compiler, &is_rhs_constant, &p_value.value, p_author)) {
+    return false;
+  }
+  bool is_long = p_subscript.base.index > a_MAX || p_subscript.index.index > b_MAX || p_value.value.index > c_MAX;
+
+  if (is_long) {
+    goto emit_long;
+  } else {
+    if (!materialize_if_not_register(p_compiler, &p_value.value, p_author)) {
+      return false;
+    }
+    if (p_value.value.index > c_MAX) {
+      goto emit_long;
+    }
+  }
+  if (!emit_word(
+          p_compiler,
+          encode_oppabc(
+              OP_INDEX_SET, is_index_constant, p_subscript.base.index, p_subscript.index.index, p_value.value.index),
+          p_author)) {
+    return false;
+  }
+  return true;
+emit_long:
+  if (!emit_word2(p_compiler,
+                  encode_OPPABCQ(OP_INDEX_SET,
+                                 is_index_constant,
+                                 p_subscript.base.index,
+                                 p_subscript.index.index,
+                                 p_value.value.index,
+                                 is_rhs_constant),
+                  p_author)) {
+    return false;
+  }
+  return true;
+}
+
 static bool store_lvalue(compiler* p_compiler, lvalue p_lvalue, expression_result p_value, ast_node* p_author) {
   switch (p_lvalue.kind) {
-  case LVALUE_VARIABLE:
+  case LVALUE_VARIABLE: {
     return store_variable(p_compiler, p_lvalue.loc.variable, p_value, p_author);
-  case LVALUE_INVALID:
+  }
+  case LVALUE_INVALID: {
     ASSERT_MSG(false, "invalid lvalue.");
     return false;
+  }
+  case LVALUE_SUBSCRIPT: {
+    return store_subscript(p_compiler, p_lvalue.loc.subscript, p_value, p_author);
+  }
   default:
     CRASH_MSG(false, "unimplemented lvalue.");
   }
@@ -1308,8 +1410,8 @@ static bool patch_jump_if(
   const bool p = p_of(words[0]);
   const uint16_t B = B_of(joined);
   const uint16_t C = C_of(joined);
-  const bool Q = Q_of(joined);
-  word2 patched = encode_OPPABCQ(op, p, jmp, B, C, Q);
+  const bool q = q_of(joined);
+  word2 patched = encode_OPPABCQ(op, p, jmp, B, C, q);
   words[0] = (word)(patched & UINT64_C(0xffffffff));
   words[1] = (word)(patched >> 32u);
   return true;
@@ -1337,8 +1439,8 @@ static bool patch_jump_if_set(compiler* p_compiler,
   const bool p = p_of(words[0]);
   const uint16_t B = B_of(joined);
   // const uint16_t C = C_of(joined);
-  const bool Q = Q_of(joined);
-  word2 patched = encode_OPPABCQ(op, p, jmp, B, p_target.index, Q);
+  const bool q = q_of(joined);
+  word2 patched = encode_OPPABCQ(op, p, jmp, B, p_target.index, q);
   words[0] = (word)(patched & UINT64_C(0xffffffff));
   words[1] = (word)(patched >> 32u);
   return true;
@@ -2002,13 +2104,36 @@ static bool compile_assign_expression(compiler* p_compiler,
   if (lv.kind == LVALUE_INVALID) {
     return false;
   }
+
+  _register rhs_dest = p_dest;
+  if (lv.kind == LVALUE_SUBSCRIPT) {
+    if (!register_allocator_allocate_temp(&current_context(p_compiler)->register_allocator, &rhs_dest)) {
+      report_oom(p_compiler, (ast_node*)p_assign);
+      return false;
+    }
+  }
   expression_result right;
-  if (!compile_expression(p_compiler, p_assign->right, p_dest, 1, &right)) {
+  if (!compile_expression(p_compiler, p_assign->right, rhs_dest, 1, &right)) {
     return false;
   }
-  if (!materialize_into_if_not_register(p_compiler, &right.value, p_dest, (ast_node*)p_assign)) {
-    return false;
-  }
+
+  // hello previous qais!! why are you doing unconditional materialization here, despite the fact that writers will
+  // materialize as they need? and why didn't the ai catch this in the throwaway ai experimental branches, but rather it
+  // kept it until the very end! ~p_q~
+  // update: indeed compiling with the materialization commented did not affect the current tests, so i am keeping this
+  // comment until i make sure this wasn't a mistake!
+  // update2: i think i had it figured out! since assign expression is strictly equal to the rhs (right associative),
+  // thus the call to compile_expression for rhs, will naturally materialize into dest if it needed to produce a
+  // location that is a register, and thus we don't need to force it here, since callers to compile_expression are
+  // expected to know how to handle non-register locations. and the writers likewise know how to handle non-register
+  // values.
+
+  // if (!materialize_into_if_not_register(p_compiler, &right.value,
+  // p_dest, (ast_node*)p_assign)) {
+  //   return false;
+  // }
+  // ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ bad >///<
+
   if (!store_lvalue(p_compiler, lv, right, (ast_node*)p_assign)) {
     return false;
   }
@@ -2029,6 +2154,7 @@ static bool compile_expressions_list(
     string_deinit(&note, alloc);
     return false;
   }
+  *p_args_start = (_register){0, REGISTER_FLAG_DEVNULL, REGISTER_OK};
   for (uint32_t i = 0; i < p_list->count; ++i) {
     _register argreg;
     if (!register_allocator_allocate_temp(regalloc, &argreg)) {
@@ -2073,7 +2199,7 @@ bool compile_call_expression(compiler* p_compiler,
     return false;
   }
   const uint32_t argc = p_call->arguments.count;
-  bool is_long = p_dest.index > a_MAX || (argc > 0 && args.index > a_MAX) || argc > b_MAX;
+  const bool is_long = p_dest.index > a_MAX || (argc > 0 && args.index > a_MAX) || argc > b_MAX;
   if (is_long) {
     if (!emit_word2(p_compiler, encode_OPPABCQ(OP_CALL_LONG, false, p_dest.index, argc, 2, 0), (ast_node*)p_call)) {
       report_oom(p_compiler, (ast_node*)p_call);
@@ -2087,6 +2213,79 @@ bool compile_call_expression(compiler* p_compiler,
   }
   p_out->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
   p_out->lvalue = (lvalue){.kind = LVALUE_INVALID};
+  p_out->count = 1;
+  p_out->type = EXPRESSION_VALUE;
+  return true;
+}
+
+#define ARRAY_LITERAL_MAX C_MAX
+
+static bool compile_array_expression(compiler* p_compiler,
+                                     ast_array_expression* p_array,
+                                     _register p_dest,
+                                     uint32_t p_requested_count,
+                                     expression_result* p_out) {
+  ASSERT(p_requested_count <= 1);
+  _register args_start;
+  if (!compile_expressions_list(p_compiler, &p_array->elements, ARRAY_LITERAL_MAX, &args_start, (ast_node*)p_array)) {
+    return false;
+  }
+  const bool is_long = p_dest.index > a_MAX || args_start.index > b_MAX || p_array->elements.count > c_MAX;
+  if (is_long) {
+    if (!emit_word2(p_compiler,
+                    encode_OPPABCQ(OP_ARRAY_NEW_LONG, 0, p_dest.index, args_start.index, p_array->elements.count, 0),
+                    (ast_node*)p_array)) {
+      return false;
+    }
+  } else {
+    if (!emit_word(p_compiler,
+                   encode_oppabc(OP_ARRAY_NEW, 0, p_dest.index, args_start.index, p_array->elements.count),
+                   (ast_node*)p_array)) {
+      return false;
+    }
+  }
+  p_out->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
+  p_out->lvalue = (lvalue){.kind = LVALUE_INVALID};
+  p_out->count = 1;
+  p_out->type = EXPRESSION_VALUE;
+  return true;
+}
+
+static bool compile_subscript_expression(compiler* p_compiler,
+                                         ast_subscript_expression* p_subscript,
+                                         _register p_dest,
+                                         uint32_t p_requested_count,
+                                         expression_result* p_out) {
+  ASSERT_MSG(p_requested_count <= 1, "invalid requested count to compile_subscript_expression.");
+  subscript sub = resolve_subscript(p_compiler, p_subscript);
+  if (sub.base.errors != LOCATION_OK) {
+    return false;
+  }
+  bool is_index_constant = false;
+  // TODO: check if this is needed
+  if (!materialize_into(p_compiler, &sub.base, p_dest, (ast_node*)p_subscript) ||
+      !materialize_if_not_common(p_compiler, &is_index_constant, &sub.index, (ast_node*)p_subscript)) {
+    return false;
+  }
+
+  const bool is_long = p_dest.index > a_MAX || sub.base.index > b_MAX || sub.index.index > c_MAX;
+  if (is_long) {
+    if (!emit_word2(
+            p_compiler,
+            encode_OPPABCQ(OP_INDEX_GET_LONG, is_index_constant, p_dest.index, sub.base.index, sub.index.index, 0),
+            (ast_node*)p_subscript)) {
+      return false;
+    }
+  } else {
+    if (!emit_word(p_compiler,
+                   encode_oppabc(OP_INDEX_GET, is_index_constant, p_dest.index, sub.base.index, sub.index.index),
+                   (ast_node*)p_subscript)) {
+      return false;
+    }
+  }
+
+  p_out->value = (location){p_dest.index, LOCATION_KIND_REGISTER, LOCATION_OK};
+  p_out->lvalue = (lvalue){.kind = LVALUE_SUBSCRIPT, .loc.subscript = sub};
   p_out->count = 1;
   p_out->type = EXPRESSION_VALUE;
   return true;

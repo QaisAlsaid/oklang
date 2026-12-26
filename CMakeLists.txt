@@ -76,6 +76,8 @@ target_compile_options(ok PRIVATE
 
 add_library(ok_sanitizers INTERFACE)
 
+target_link_libraries(ok PRIVATE m)
+
 if (OK_ENABLE_SANITIZERS)
   target_compile_options(ok_sanitizers INTERFACE
     -fsanitize=address

@@ -38,7 +38,7 @@ static void sync_state(parser* p_parser);
 static ast_expression* parse_unary_prefix(parser* p_parser, token p_trigger);
 static ast_expression* parse_grouping(parser* p_parser, token p_trigger);
 // static ast_expression* parse_map(parser* p_parser, token p_trigger);
-// static ast_expression* parse_array(parser* p_parser, token p_trigger);
+static ast_expression* parse_array(parser* p_parser, token p_trigger);
 static ast_expression* parse_identifier(parser* p_parser, token p_trigger);
 static ast_expression* parse_string(parser* p_parser, token p_trigger);
 static ast_expression* parse_number(parser* p_parser, token p_trigger);
@@ -60,8 +60,8 @@ static ast_expression* parse_assign_expression(
 //  is_right_associative, token p_trigger);
 static ast_expression* parse_call(
     parser* p_parser, ast_expression* p_left, precedence p_precedence, bool is_right_associative, token p_trigger);
-// static ast_expression* parse_subscript(
-//     parser* p_parser, ast_expression* p_left, precedence p_precedence, bool is_right_associative, token p_trigger);
+static ast_expression* parse_subscript(
+    parser* p_parser, ast_expression* p_left, precedence p_precedence, bool is_right_associative, token p_trigger);
 
 typedef ast_expression* (*prefix_parse_function)(parser* p_parser, token p_trigger);
 typedef ast_expression* (*infix_parse_function)(
@@ -111,7 +111,7 @@ static const parse_rule parse_rules[] = {
     [TOKEN_RIGHT_PAREN] = {NULL, NULL, PREC_NONE},
     [TOKEN_LEFT_BRACE] = {NULL, NULL, PREC_NONE},
     [TOKEN_RIGHT_BRACE] = {NULL, NULL, PREC_NONE},
-    [TOKEN_LEFT_BRACKET] = {NULL, NULL, PREC_SUBSCRIPT},
+    [TOKEN_LEFT_BRACKET] = {parse_array, parse_subscript, PREC_SUBSCRIPT},
     [TOKEN_RIGHT_BRACKET] = {NULL, NULL, PREC_NONE},
     [TOKEN_ARROW] = {NULL, NULL, PREC_NONE},
     [TOKEN_IDENTIFIER] = {parse_identifier, NULL, PREC_NONE},
@@ -184,7 +184,13 @@ void parse_result_deinit(parse_result* parse_result) {
 }
 
 void error_at(parser* p_parser, token p_token, const ok_string_view p_message) {
-  error_at_noted(p_parser, p_token, p_message, ok_create_string_view("", 0, true));
+  report_at(&p_parser->panic,
+            &p_parser->had_error,
+            p_token.type == TOKEN_EOF,
+            p_parser->source,
+            &p_token,
+            REPORT_SEVERITY_ERROR,
+            p_message);
 }
 
 void error_at_noted(parser* p_parser, token p_token, const ok_string_view p_message, const ok_string_view p_note) {
@@ -346,33 +352,6 @@ ast_expression* parse_grouping(parser* p_parser, token p_trigger) {
   return NULL;
 }
 
-// static ast_expression* parse_array(parser* p_parser, token p_trigger) {
-//   allocators* alloc = p_parser->alloc;
-//   token trigger = p_parser->previous;
-//   ast_expressions_list args = parse_expressions_list(p_parser, TOKEN_COMMA, TOKEN_RIGHT_BRACKET);
-//   if (args.capacity == 1 && args.count == 0) {
-//     error_at(p_parser,
-//              p_parser->previous,
-//              ok_create_string_view("failed to parse array elements.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
-//     return NULL;
-//   }
-//   advance(p_parser);
-//   ast_call_expression* call = (ast_call_expression*)alloc->allocate(alloc, sizeof(ast_call_expression));
-//   if (call == NULL) {
-//     error_at(p_parser,
-//              trigger,
-//              ok_create_string_view("failed to allocate memory for call node.", OK_STRING_VIEW_CALCULATE_LENGTH,
-//              true));
-//     ast_dispatch_deinit((ast_node*)p_left);
-//     alloc->release(alloc, p_left);
-//     ast_expressions_list_deinit(&args, alloc);
-//     return NULL;
-//   }
-//   ast_specs s = {alloc};
-//   ast_call_expression_init(call, trigger, p_left, args, &s);
-//   return (ast_expression*)call;
-// }
-
 ast_expression* parse_identifier(parser* p_parser, token p_trigger) {
   allocators* alloc = p_parser->alloc;
   ast_identifier_expression* identifier =
@@ -387,6 +366,29 @@ ast_expression* parse_identifier(parser* p_parser, token p_trigger) {
   ast_specs s = {alloc};
   ast_identifier_expression_init(identifier, p_trigger, &s);
   return (ast_expression*)identifier;
+}
+
+static ast_expression* parse_array(parser* p_parser, token p_trigger) {
+  allocators* alloc = p_parser->alloc;
+  ast_expressions_list args = parse_expressions_list(p_parser, TOKEN_COMMA, TOKEN_RIGHT_BRACKET);
+  if (args.capacity == 1 && args.count == 0) {
+    error_at(p_parser,
+             p_parser->previous,
+             ok_create_string_view("failed to parse array elements.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
+    return NULL;
+  }
+  advance(p_parser);
+  ast_array_expression* arr = (ast_array_expression*)alloc->allocate(alloc, sizeof(ast_array_expression));
+  if (arr == NULL) {
+    error_at(p_parser,
+             p_trigger,
+             ok_create_string_view("failed to allocate memory for array node.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
+    ast_expressions_list_deinit(&args);
+    return NULL;
+  }
+  ast_specs s = {alloc};
+  ast_array_expression_init(arr, p_trigger, args, &s);
+  return (ast_expression*)arr;
 }
 
 ast_expression* parse_string(parser* p_parser, token p_trigger) {
@@ -566,9 +568,8 @@ ast_expression* parse_call(
     parser* p_parser, ast_expression* p_left, precedence p_precedence, bool is_right_associative, token p_trigger) {
   (void)p_precedence;
   (void)is_right_associative;
-  (void)p_trigger;
   allocators* alloc = p_parser->alloc;
-  token trigger = p_parser->previous;
+  // token trigger = p_parser->previous;
   ast_expressions_list args = parse_expressions_list(p_parser, TOKEN_COMMA, TOKEN_RIGHT_PAREN);
   if (args.capacity == 1 && args.count == 0) {
     error_at(p_parser,
@@ -580,7 +581,7 @@ ast_expression* parse_call(
   ast_call_expression* call = (ast_call_expression*)alloc->allocate(alloc, sizeof(ast_call_expression));
   if (call == NULL) {
     error_at(p_parser,
-             trigger,
+             p_trigger,
              ok_create_string_view("failed to allocate memory for call node.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
     ast_dispatch_deinit((ast_node*)p_left);
     alloc->release(alloc, p_left);
@@ -588,8 +589,56 @@ ast_expression* parse_call(
     return NULL;
   }
   ast_specs s = {alloc};
-  ast_call_expression_init(call, trigger, p_left, args, &s);
+  ast_call_expression_init(call, p_trigger, p_left, args, &s);
   return (ast_expression*)call;
+}
+
+static ast_expression* parse_subscript(
+    parser* p_parser, ast_expression* p_left, precedence p_precedence, bool is_right_associative, token p_trigger) {
+  (void)p_precedence;
+  (void)is_right_associative;
+  (void)p_trigger;
+  allocators* alloc = p_parser->alloc;
+  advance(p_parser);
+  ast_expression* index = parse_expression(p_parser, PREC_NONE);
+
+  if (index == NULL) {
+    ast_dispatch_deinit((ast_node*)p_left);
+    alloc->release(alloc, p_left);
+    return NULL;
+  }
+
+  if (p_parser->current.type != TOKEN_RIGHT_BRACKET) {
+    error_at(
+        p_parser, p_parser->current, ok_create_string_view("expected ']'.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
+    ast_dispatch_deinit((ast_node*)index);
+    alloc->release(alloc, index);
+    ast_dispatch_deinit((ast_node*)p_left);
+    alloc->release(alloc, p_left);
+    return NULL;
+  }
+  advance(p_parser);
+
+  ast_subscript_expression* subscript =
+      (ast_subscript_expression*)alloc->allocate(alloc, sizeof(ast_subscript_expression));
+  if (subscript == NULL) {
+    ast_dispatch_deinit((ast_node*)index);
+    error_at(
+        p_parser,
+        p_trigger,
+        ok_create_string_view("failed to allocate memory for subscript node.", OK_STRING_VIEW_CALCULATE_LENGTH, true));
+    ast_dispatch_deinit((ast_node*)index);
+    alloc->release(alloc, index);
+    goto fail;
+  }
+
+  ast_specs s = {alloc};
+  ast_subscript_expression_init(subscript, p_trigger, p_left, index, &s);
+  return (ast_expression*)subscript;
+fail:
+  ast_dispatch_deinit((ast_node*)p_left);
+  alloc->release(alloc, p_left);
+  return NULL;
 }
 
 ast_statement* parse_statement(parser* p_parser) {
@@ -1394,6 +1443,7 @@ free_bind_list:
   return list;
 }
 
+// i love this abstraction so much!
 ast_expressions_list parse_expressions_list(parser* p_parser, token_type p_delim, token_type p_end) {
   allocators* alloc = p_parser->alloc;
   ast_expressions_list list;

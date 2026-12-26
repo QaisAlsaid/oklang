@@ -328,6 +328,34 @@ bool ast_call_expression_print(const ast_call_expression* p_call);
 string ast_call_expression_asprint(const ast_call_expression* p_call);
 
 typedef struct {
+  ast_expression expression;
+  ast_expressions_list elements;
+} ast_array_expression;
+
+void ast_array_expression_init(ast_array_expression* p_array,
+                               const token p_token,
+                               ast_expressions_list p_elements,
+                               ast_specs* p_specs);
+void ast_array_expression_deinit(ast_array_expression* p_array);
+bool ast_array_expression_print(const ast_array_expression* p_array);
+string ast_array_expression_asprint(const ast_array_expression* p_array);
+
+typedef struct {
+  ast_expression expression;
+  ast_expression* subscriptable;
+  ast_expression* index;
+} ast_subscript_expression;
+
+void ast_subscript_expression_init(ast_subscript_expression* p_subscript,
+                                   const token p_token,
+                                   ast_expression* p_subscriptable,
+                                   ast_expression* p_index,
+                                   ast_specs* p_specs);
+void ast_subscript_expression_deinit(ast_subscript_expression* p_subscript);
+bool ast_subscript_expression_print(const ast_subscript_expression* p_expression);
+string ast_subscript_expression_asprint(const ast_subscript_expression* p_expression);
+
+typedef struct {
   ast_statement statement;
 } ast_empty_statement;
 

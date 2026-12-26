@@ -1,0 +1,4 @@
+let a = [];
+print(1); // expect: 1
+// TODO: 
+// print(len(a)); // expect 0

@@ -2,3 +2,6 @@ build/
 .cache/
 .direnv/
 .envrc
+
+# it came back! its only for code-lldb, i like it a lot >~ه~<
+.vscode/

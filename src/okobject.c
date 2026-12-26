@@ -30,9 +30,10 @@ void object_set_marked(object* p_object, bool p_marked) {
   p_object->info = p_marked ? p_object->info | mask : p_object->info & ~mask;
 }
 
-static void object_string_init(object_string* p_object_string, const ok_string_view p_string, object_specs* p_specs) {
+static bool object_string_init(object_string* p_object_string, const ok_string_view p_string, object_specs* p_specs) {
   object_init(&p_object_string->object, OBJ_STRING);
   p_object_string->string = create_string_from_string_view(p_string, p_specs->alloc);
+  return p_object_string->string.chars != NULL && p_string.info != 0;
 }
 
 static void object_string_deinit(object_string* p_object_string, object_specs* p_specs) {
@@ -45,7 +46,10 @@ object_string* create_object_string(const ok_string_view p_string, object_specs*
   if (object_str == NULL) {
     return NULL;
   }
-  object_string_init(object_str, p_string, p_specs);
+  if (!object_string_init(object_str, p_string, p_specs)) {
+    p_specs->alloc->release(p_specs->alloc, object_str);
+    return NULL;
+  }
   object_store_append(p_specs->store, (object*)object_str);
   return object_str;
 }
@@ -84,11 +88,11 @@ object_function* create_object_function(object_string* p_name, uint16_t p_arity,
 ARRAY_DEFINE(upvalue_array, object_upvalue*, ARRAY_DEFAULT_TYPE_DEINIT)
 ARRAY_DEFINE(upvalue_descriptor_array, upvalue_descriptor, ARRAY_DEFAULT_TYPE_DEINIT)
 
-static void object_closure_init(object_closure* p_closure, object_function* p_function, object_specs* p_specs) {
+static bool object_closure_init(object_closure* p_closure, object_function* p_function, object_specs* p_specs) {
   object_init(&p_closure->object, OBJ_CLOSURE);
   p_closure->function = p_function;
   upvalue_array_init(&p_closure->upvalues, p_specs->alloc, NULL);
-  upvalue_array_grow(&p_closure->upvalues, p_function->upvalues.count);
+  return upvalue_array_grow(&p_closure->upvalues, p_function->upvalues.count);
 }
 
 static void object_closure_deinit(object_closure* p_closure, object_specs* p_specs) {
@@ -103,7 +107,10 @@ object_closure* create_object_closure(object_function* p_function, object_specs*
   if (closure == NULL) {
     return NULL;
   }
-  object_closure_init(closure, p_function, p_specs);
+  if (!object_closure_init(closure, p_function, p_specs)) {
+    p_specs->alloc->release(p_specs->alloc, closure);
+    return NULL;
+  }
   object_store_append(p_specs->store, (object*)closure);
   return closure;
 }
@@ -221,6 +228,31 @@ create_object_native_function(ok_string_view p_name, uint16_t p_arity, ok_native
   return native_function;
 }
 
+bool object_array_init(object_array* p_array, const value* p_values, const uint32_t p_count, object_specs* p_specs) {
+  object_init(&p_array->object, OBJ_ARRAY);
+  value_array_init(&p_array->array, p_specs->alloc, NULL);
+  if (!value_array_append_n(&p_array->array, p_values, p_count)) {
+    return false;
+  }
+  return true;
+}
+
+void object_array_deinit(object_array* p_array, object_specs* p_specs) {
+  (void)p_specs;
+  value_array_deinit(&p_array->array);
+  object_deinit(&p_array->object);
+}
+
+object_array* create_object_array(const value* p_values, const uint32_t p_count, object_specs* p_specs) {
+  object_array* arr = p_specs->alloc->allocate(p_specs->alloc, sizeof(object_array));
+  if (!object_array_init(arr, p_values, p_count, p_specs)) {
+    p_specs->alloc->release(p_specs->alloc, arr);
+    return NULL;
+  }
+  object_store_append(p_specs->store, (object*)arr);
+  return arr;
+}
+
 void object_dispatch_deinit(object* p_object, object_specs* p_specs) {
   switch (object_get_type(p_object)) {
   case OBJ_STRING:
@@ -240,6 +272,9 @@ void object_dispatch_deinit(object* p_object, object_specs* p_specs) {
     break;
   case OBJ_NATIVE_FUNCTION:
     object_native_function_deinit((object_native_function*)p_object, p_specs);
+    break;
+  case OBJ_ARRAY:
+    object_array_deinit((object_array*)p_object, p_specs);
     break;
   }
 }
@@ -283,6 +318,11 @@ void object_debug_print(object* p_object) {
   case OBJ_NATIVE_FUNCTION: {
     object_native_function* fu = (object_native_function*)p_object;
     printf("<native function %s a: %d %p>", fu->name.chars, fu->arity, (void*)(uintptr_t)fu->function);
+    break;
+  }
+  case OBJ_ARRAY: {
+    object_array* arr = (object_array*)p_object;
+    printf("<array %p l: %zu>", (void*)p_object, arr->array.count);
     break;
   }
   }

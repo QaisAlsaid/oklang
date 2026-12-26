@@ -1,0 +1,7 @@
+let a = [1, 2, 3];
+
+// TODO:
+// print(len(a)); // expect 3
+
+print(a[0]); // expect: 1
+print(a[2]); // expect: 3

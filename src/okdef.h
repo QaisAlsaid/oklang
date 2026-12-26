@@ -2,6 +2,7 @@
 #define OK_DEF_H
 
 #include <stdio.h>
+#include <stdlib.h>
 
 #define STRINGIFY_IMPL(x) #x
 #define STRINGIFY(x) STRINGIFY_IMPL(x)

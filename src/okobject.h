@@ -1,6 +1,13 @@
 #ifndef OK_OBJECT_H
 #define OK_OBJECT_H
 
+// TODO: couple things need attention here
+// 1- objects don't store allocators (dependinceis), this is fine for regular use, but its never fine for destruction!
+// 2- remove the dispatch functions
+// 3- check for silent errors
+// 4- the line really blurs between what should be handled here and in the vm, so i don't know sometimes i feel this
+// file shouldn'd exisit and move all of its functionality to the vm!?
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -20,6 +27,7 @@
 #define IS_VALUE_UPVALUE(value) value_is_object_type(value, OBJ_UPVALUE)
 #define IS_VALUE_NATIVE_VALUE(value) value_is_object_type(value, OBJ_NATIVE_VALUE)
 #define IS_VALUE_NATIVE_FUNCTION(value) value_is_object_type(value, OBJ_NATIVE_FUNCTION)
+#define IS_VALUE_ARRAY(value) value_is_object_type(value, OBJ_ARRAY)
 
 #define VALUE_AS_STRING(value) ((object_string*)VALUE_AS_OBJECT(value))
 #define VALUE_AS_FUNCTION(value) ((object_function*)VALUE_AS_OBJECT(value))
@@ -27,6 +35,7 @@
 #define VALUE_AS_UPVALUE(value) ((object_upvalue*)VALUE_AS_OBJECT(value))
 #define VALUE_AS_NATIVE_VALUE(value) ((object_native_type*)VALUE_AS_OBJECT(value))
 #define VALUE_AS_NATIVE_FUNCTION(value) ((object_native_function*)VALUE_AS_OBJECT(value))
+#define VALUE_AS_ARRAY(value) ((object_array*)VALUE_AS_OBJECT(value))
 
 typedef struct {
   allocators* alloc;
@@ -40,6 +49,7 @@ typedef enum {
   OBJ_UPVALUE,
   OBJ_NATIVE_VALUE,
   OBJ_NATIVE_FUNCTION,
+  OBJ_ARRAY,
 } object_type;
 
 struct object {
@@ -52,7 +62,6 @@ bool object_is_marked(object* p_object);
 void object_set_marked(object* p_object, bool p_marked);
 
 static inline bool value_is_object_type(value p_value, object_type p_type) {
-  // strict check: raw doubles alias the non strict tag bits
   return IS_VALUE_STRICTLY_OBJECT(p_value) && OBJECT_TYPE(p_value) == p_type;
 }
 
@@ -83,6 +92,7 @@ object_function* create_object_function(object_string* p_name, uint16_t p_arity,
 
 typedef struct object_upvalue {
   object object;
+  // TODO: 24bit index + a sentinel is better and faster and removes the getters and sitters friction!
   uint32_t info; // 24 bit index into the stack + 1 bit for is_closed
   value closed;
   struct object_upvalue* next;
@@ -126,6 +136,13 @@ typedef struct {
 
 object_native_function*
 create_object_native_function(ok_string_view p_name, uint16_t p_arity, ok_native_fn p_cb, object_specs* p_specs);
+
+typedef struct {
+  object object;
+  value_array array;
+} object_array;
+
+object_array* create_object_array(const value* p_values, const uint32_t p_count, object_specs* p_specs);
 
 // TODO: instead of dispatch attach a static const function pointer to a destructor for each type on construction!!
 void object_dispatch_deinit(object* p_object, object_specs* p_specs);

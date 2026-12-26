@@ -1,5 +1,5 @@
-#ifndef OK_TOKEN_HPP
-#define OK_TOKEN_HPP
+#ifndef OK_TOKEN_H
+#define OK_TOKEN_H
 
 #include <stdint.h>
 
@@ -187,4 +187,4 @@ typedef struct {
 
 const char* token_type_to_string(token_type p_type);
 
-#endif // OK_TOKEN_HPP
+#endif // OK_TOKEN_H

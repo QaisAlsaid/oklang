@@ -100,8 +100,6 @@ bool debug_disassemble_chunk(disassembler* p_disassembler, const char* p_name) {
   return true;
 }
 
-// placeholder instruction printer: decodes instruction width and raw operand slots.
-// the real peropcode disassembler is scheduled for v0.0.6
 static bool op_is_two_words(opcode p_op) {
   switch (p_op) {
   case OP_MOVE_LONG:
@@ -128,6 +126,9 @@ static bool op_is_two_words(opcode p_op) {
   case OP_LESS_LONG:
   case OP_GREATER_EQUAL_LONG:
   case OP_LESS_EQUAL_LONG:
+  case OP_INDEX_GET_LONG:
+  case OP_INDEX_SET_LONG:
+  case OP_ARRAY_NEW_LONG:
     return true;
   default:
     return false;
@@ -147,10 +148,25 @@ uint32_t debug_disassemble_instruction(disassembler* p_disassembler, uint32_t p_
   for (uint32_t i = 0; i < words; ++i) {
     printf("%08x ", chunk->code.data[p_offset + i]);
   }
-  const uint16_t p = p_of(instruction);
-  const uint16_t ap = aprime_of(instruction);
-  const uint16_t bp = bprime_of(instruction);
-  printf("op=%03u p=%u a'=%-4u b'=%-4u\n", (unsigned)op, p, ap, bp);
+
+  if (words != 2) {
+    const uint16_t p = p_of(instruction);
+    const uint8_t a = a_of(instruction);
+    const uint8_t b = b_of(instruction);
+    const uint8_t c = c_of(instruction);
+    const uint16_t ap = aprime_of(instruction);
+    const uint16_t bp = bprime_of(instruction);
+    const uint16_t Al = Alarge_of(instruction);
+    printf("op=%03u p=%u [a=%-4u b=%-4u c=%-4u] [a'=%-4u b'=%-4u] [Al=%-4u]\n", (unsigned)op, p, a, b, c, ap, bp, Al);
+  } else {
+    word2 words = join_words(instruction, chunk->code.data[p_offset + 1]);
+    const uint16_t p = p_of(words);
+    const uint16_t A = A_of(words);
+    const uint16_t B = B_of(words);
+    const uint16_t C = C_of(words);
+    const uint16_t q = q_of(words);
+    printf("op=%03u p=%u A=%-4u B=%-4u C=%-4u q=%u\n", (unsigned)op, p, A, B, C, q);
+  }
 
   const ok_line_info_repeated* info = chunk_find_line_info(chunk, p_offset);
   if (info != NULL) {

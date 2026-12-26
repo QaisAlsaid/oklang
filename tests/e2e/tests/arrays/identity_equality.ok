@@ -1,0 +1,6 @@
+let a1 = [6, 7];
+let a2 = [6, 7];
+let a3 = a1;
+
+print(a1 == a2); // expect: false
+print (a3 == a1); // expect: true
